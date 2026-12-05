@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (CPU)
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Test (CPU)
+        run: cargo test
+
+      - name: Build release (CPU)
+        run: cargo build --release
+
+      - name: Clippy (GPU)
+        run: cargo clippy --all-targets --features gpu -- -D warnings
+
+      - name: Test (GPU)
+        run: cargo test --features gpu
+
+      - name: Build release (GPU)
+        run: cargo build --release --features gpu

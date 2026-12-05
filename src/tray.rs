@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, anyhow};
 use muda::ContextMenu as _;
-use tray_icon::menu::{CheckMenuItem, Menu, MenuId, MenuItem, PredefinedMenuItem};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuId, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 use crate::assets::PetSheet;
@@ -23,7 +23,7 @@ pub struct TrayState {
 pub enum TrayAction {
     ToggleVisible,
     CycleSize,
-    CyclePet,
+    SelectPet(PetKind),
     ToggleSound,
     CycleVolume,
     ToggleQuiet,
@@ -38,7 +38,9 @@ pub enum TrayAction {
 struct TrayIds {
     visible_tray: MenuId,
     size_tray: MenuId,
-    pet_tray: MenuId,
+    pet_gum_tray: MenuId,
+    pet_mimic_tray: MenuId,
+    pet_last_tick_tray: MenuId,
     sound_tray: MenuId,
     volume_tray: MenuId,
     quiet_tray: MenuId,
@@ -50,7 +52,9 @@ struct TrayIds {
     quit_tray: MenuId,
     visible_ctx: MenuId,
     size_ctx: MenuId,
-    pet_ctx: MenuId,
+    pet_gum_ctx: MenuId,
+    pet_mimic_ctx: MenuId,
+    pet_last_tick_ctx: MenuId,
     sound_ctx: MenuId,
     volume_ctx: MenuId,
     quiet_ctx: MenuId,
@@ -66,7 +70,9 @@ pub struct Tray {
     icon: TrayIcon,
     tray_visible: CheckMenuItem,
     tray_size: MenuItem,
-    tray_pet: MenuItem,
+    tray_pet_gum: CheckMenuItem,
+    tray_pet_mimic: CheckMenuItem,
+    tray_pet_last_tick: CheckMenuItem,
     tray_sound: CheckMenuItem,
     tray_volume: MenuItem,
     tray_quiet: CheckMenuItem,
@@ -74,7 +80,9 @@ pub struct Tray {
     tray_autostart: CheckMenuItem,
     ctx_visible: MenuItem,
     ctx_size: MenuItem,
-    ctx_pet: MenuItem,
+    ctx_pet_gum: CheckMenuItem,
+    ctx_pet_mimic: CheckMenuItem,
+    ctx_pet_last_tick: CheckMenuItem,
     ctx_sound: CheckMenuItem,
     ctx_volume: MenuItem,
     ctx_quiet: CheckMenuItem,
@@ -89,7 +97,20 @@ impl Tray {
         let tray_menu = Menu::new();
         let tray_visible = CheckMenuItem::new("显示宠物", true, state.visible, None);
         let tray_size = MenuItem::new(size_label(state.scale), true, None);
-        let tray_pet = MenuItem::new(pet_label(state.pet), true, None);
+        let tray_pet = Submenu::new("角色", true);
+        let tray_pet_gum = CheckMenuItem::new("小电视", true, state.pet == PetKind::GumBot, None);
+        let tray_pet_mimic = CheckMenuItem::new("宝箱怪", true, state.pet == PetKind::Mimic, None);
+        let tray_pet_last_tick =
+            CheckMenuItem::new("黑猫", true, state.pet == PetKind::LastTick, None);
+        tray_pet
+            .append(&tray_pet_gum)
+            .context("tray pet gum item")?;
+        tray_pet
+            .append(&tray_pet_mimic)
+            .context("tray pet mimic item")?;
+        tray_pet
+            .append(&tray_pet_last_tick)
+            .context("tray pet last tick item")?;
         let tray_sound = CheckMenuItem::new("音效", true, state.sound, None);
         let tray_volume = MenuItem::new(volume_label(state.volume), true, None);
         let tray_quiet = CheckMenuItem::new("闭嘴模式", true, state.quiet, None);
@@ -131,7 +152,18 @@ impl Tray {
             None,
         );
         let ctx_size = MenuItem::new(size_label(state.scale), true, None);
-        let ctx_pet = MenuItem::new(pet_label(state.pet), true, None);
+        let ctx_pet = Submenu::new("角色", true);
+        let ctx_pet_gum = CheckMenuItem::new("小电视", true, state.pet == PetKind::GumBot, None);
+        let ctx_pet_mimic = CheckMenuItem::new("宝箱怪", true, state.pet == PetKind::Mimic, None);
+        let ctx_pet_last_tick =
+            CheckMenuItem::new("黑猫", true, state.pet == PetKind::LastTick, None);
+        ctx_pet.append(&ctx_pet_gum).context("ctx pet gum item")?;
+        ctx_pet
+            .append(&ctx_pet_mimic)
+            .context("ctx pet mimic item")?;
+        ctx_pet
+            .append(&ctx_pet_last_tick)
+            .context("ctx pet last tick item")?;
         let ctx_sound = CheckMenuItem::new("音效", true, state.sound, None);
         let ctx_volume = MenuItem::new(volume_label(state.volume), true, None);
         let ctx_quiet = CheckMenuItem::new("闭嘴模式", true, state.quiet, None);
@@ -169,7 +201,9 @@ impl Tray {
         let ids = TrayIds {
             visible_tray: tray_visible.id().clone(),
             size_tray: tray_size.id().clone(),
-            pet_tray: tray_pet.id().clone(),
+            pet_gum_tray: tray_pet_gum.id().clone(),
+            pet_mimic_tray: tray_pet_mimic.id().clone(),
+            pet_last_tick_tray: tray_pet_last_tick.id().clone(),
             sound_tray: tray_sound.id().clone(),
             volume_tray: tray_volume.id().clone(),
             quiet_tray: tray_quiet.id().clone(),
@@ -181,7 +215,9 @@ impl Tray {
             quit_tray: quit_tray.id().clone(),
             visible_ctx: ctx_visible.id().clone(),
             size_ctx: ctx_size.id().clone(),
-            pet_ctx: ctx_pet.id().clone(),
+            pet_gum_ctx: ctx_pet_gum.id().clone(),
+            pet_mimic_ctx: ctx_pet_mimic.id().clone(),
+            pet_last_tick_ctx: ctx_pet_last_tick.id().clone(),
             sound_ctx: ctx_sound.id().clone(),
             volume_ctx: ctx_volume.id().clone(),
             quiet_ctx: ctx_quiet.id().clone(),
@@ -196,7 +232,7 @@ impl Tray {
         let icon = TrayIconBuilder::new()
             .with_menu(Box::new(tray_menu))
             .with_icon(icon)
-            .with_tooltip(tooltip_text(state.status))
+            .with_tooltip(tooltip_text(state.pet, state.status))
             .with_menu_on_left_click(true)
             .with_menu_on_right_click(true)
             .build()
@@ -206,7 +242,9 @@ impl Tray {
             icon,
             tray_visible,
             tray_size,
-            tray_pet,
+            tray_pet_gum,
+            tray_pet_mimic,
+            tray_pet_last_tick,
             tray_sound,
             tray_volume,
             tray_quiet,
@@ -214,7 +252,9 @@ impl Tray {
             tray_autostart,
             ctx_visible,
             ctx_size,
-            ctx_pet,
+            ctx_pet_gum,
+            ctx_pet_mimic,
+            ctx_pet_last_tick,
             ctx_sound,
             ctx_volume,
             ctx_quiet,
@@ -230,8 +270,12 @@ impl Tray {
             Some(TrayAction::ToggleVisible)
         } else if id == &self.ids.size_tray || id == &self.ids.size_ctx {
             Some(TrayAction::CycleSize)
-        } else if id == &self.ids.pet_tray || id == &self.ids.pet_ctx {
-            Some(TrayAction::CyclePet)
+        } else if id == &self.ids.pet_gum_tray || id == &self.ids.pet_gum_ctx {
+            Some(TrayAction::SelectPet(PetKind::GumBot))
+        } else if id == &self.ids.pet_mimic_tray || id == &self.ids.pet_mimic_ctx {
+            Some(TrayAction::SelectPet(PetKind::Mimic))
+        } else if id == &self.ids.pet_last_tick_tray || id == &self.ids.pet_last_tick_ctx {
+            Some(TrayAction::SelectPet(PetKind::LastTick))
         } else if id == &self.ids.sound_tray || id == &self.ids.sound_ctx {
             Some(TrayAction::ToggleSound)
         } else if id == &self.ids.volume_tray || id == &self.ids.volume_ctx {
@@ -264,8 +308,14 @@ impl Tray {
         });
         self.tray_size.set_text(size_label(state.scale));
         self.ctx_size.set_text(size_label(state.scale));
-        self.tray_pet.set_text(pet_label(state.pet));
-        self.ctx_pet.set_text(pet_label(state.pet));
+        self.tray_pet_gum.set_checked(state.pet == PetKind::GumBot);
+        self.tray_pet_mimic.set_checked(state.pet == PetKind::Mimic);
+        self.tray_pet_last_tick
+            .set_checked(state.pet == PetKind::LastTick);
+        self.ctx_pet_gum.set_checked(state.pet == PetKind::GumBot);
+        self.ctx_pet_mimic.set_checked(state.pet == PetKind::Mimic);
+        self.ctx_pet_last_tick
+            .set_checked(state.pet == PetKind::LastTick);
         self.tray_sound.set_checked(state.sound);
         self.ctx_sound.set_checked(state.sound);
         self.tray_volume.set_text(volume_label(state.volume));
@@ -276,11 +326,11 @@ impl Tray {
         self.ctx_top.set_checked(state.always_on_top);
         self.tray_autostart.set_checked(state.autostart);
         self.ctx_autostart.set_checked(state.autostart);
-        self.set_status(state.status);
+        self.set_status(state.pet, state.status);
     }
 
-    pub fn set_status(&self, status: &str) {
-        if let Err(err) = self.icon.set_tooltip(Some(tooltip_text(status))) {
+    pub fn set_status(&self, pet: PetKind, status: &str) {
+        if let Err(err) = self.icon.set_tooltip(Some(tooltip_text(pet, status))) {
             crate::logging::warn(&format!("failed to update tray tooltip: {err}"));
         }
     }
@@ -298,12 +348,8 @@ impl Tray {
     }
 }
 
-fn tooltip_text(status: &str) -> String {
-    format!("desk-pet · {status}")
-}
-
-fn pet_label(pet: PetKind) -> String {
-    format!("角色：{}", pet.label())
+fn tooltip_text(pet: PetKind, status: &str) -> String {
+    format!("desk-pet · {} · {status}", pet.label())
 }
 
 fn size_label(scale: u32) -> &'static str {

@@ -36,6 +36,7 @@ pub use app::run;
 
 enum AppEvent {
     Menu(MenuEvent),
+    Recall,
 }
 
 enum Renderer {

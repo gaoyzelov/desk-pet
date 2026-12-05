@@ -36,14 +36,6 @@ impl PetKind {
         }
     }
 
-    pub fn next(self) -> Self {
-        match self {
-            Self::GumBot => Self::Mimic,
-            Self::Mimic => Self::LastTick,
-            Self::LastTick => Self::GumBot,
-        }
-    }
-
     /// Multiplier applied after the physical scale. Gum Bot's 32px art needs a
     /// little more presence; the Mimic's source frames are 146px and are
     /// displayed slightly smaller.
@@ -146,13 +138,6 @@ const LAST_TICK: PetAnimations = PetAnimations {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn pet_kinds_cycle() {
-        assert_eq!(PetKind::GumBot.next(), PetKind::Mimic);
-        assert_eq!(PetKind::Mimic.next(), PetKind::LastTick);
-        assert_eq!(PetKind::LastTick.next(), PetKind::GumBot);
-    }
 
     #[test]
     fn every_profile_has_a_usable_idle_clip() {

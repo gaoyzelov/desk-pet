@@ -33,7 +33,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
-    IDOK, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_OKCANCEL, MessageBoxW,
+    IDOK, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_OKCANCEL, MessageBoxW,
 };
 #[cfg(windows)]
 use windows::core::PCWSTR;
@@ -42,17 +42,33 @@ const TICK: Duration = Duration::from_millis(16);
 const HIDDEN_TICK: Duration = Duration::from_secs(1);
 const SAVE_INTERVAL: Duration = Duration::from_secs(10);
 
-pub fn run() -> Result<()> {
-    let Some(_single_instance) = single_instance::acquire() else {
+pub fn run() {
+    if let Err(err) = run_inner() {
+        logging::error(&format!("desk-pet stopped unexpectedly: {err:#}"));
+        show_fatal_box(&format!("{err:#}"));
+    }
+}
+
+fn run_inner() -> Result<()> {
+    let Some(single_instance) = single_instance::acquire() else {
+        single_instance::request_recall();
         return Ok(());
     };
     logging::init();
 
     let event_loop = EventLoop::<AppEvent>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
-    MenuEvent::set_event_handler(Some(Arc::new(move |event| {
-        let _ = proxy.send_event(AppEvent::Menu(event));
+    MenuEvent::set_event_handler(Some(Arc::new({
+        let proxy = proxy.clone();
+        move |event| {
+            let _ = proxy.send_event(AppEvent::Menu(event));
+        }
     })));
+
+    let recall_proxy = proxy.clone();
+    single_instance.spawn_recall_listener(move || {
+        let _ = recall_proxy.send_event(AppEvent::Recall);
+    });
 
     event_loop.set_control_flow(ControlFlow::Wait);
     let mut app = App::default();
@@ -185,6 +201,7 @@ impl ApplicationHandler<AppEvent> for App {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: AppEvent) {
         match event {
             AppEvent::Menu(event) => self.handle_menu(event_loop, event.id()),
+            AppEvent::Recall => self.recall_pet(),
         }
     }
 
@@ -680,7 +697,7 @@ impl App {
         }
         self.last_tray_status = Some(status);
         if let Some(tray) = self.tray.as_ref() {
-            tray.set_status(status);
+            tray.set_status(self.pet_kind, status);
         }
     }
 
@@ -742,15 +759,16 @@ impl App {
                     Err(err) => logging::error(&format!("failed to resize pet: {err:#}")),
                 }
             }
-            TrayAction::CyclePet => {
-                let next = self.pet_kind.next();
-                match self.apply_pet_kind(next) {
-                    Ok(()) => {
-                        self.config.pet = next;
-                        self.config.save();
-                        logging::info(&format!("switched pet to {}", next.label()));
+            TrayAction::SelectPet(kind) => {
+                if kind != self.pet_kind {
+                    match self.apply_pet_kind(kind) {
+                        Ok(()) => {
+                            self.config.pet = kind;
+                            self.config.save();
+                            logging::info(&format!("switched pet to {}", kind.label()));
+                        }
+                        Err(err) => logging::error(&format!("failed to switch pet: {err:#}")),
                     }
-                    Err(err) => logging::error(&format!("failed to switch pet: {err:#}")),
                 }
             }
             TrayAction::ToggleSound => {
@@ -811,32 +829,7 @@ impl App {
                     }
                 }
             }
-            TrayAction::Recall => {
-                let work = system::primary_work_area();
-                if let Some(pet) = self.pet.as_mut() {
-                    pet.recall(work);
-                }
-                if !self.visible {
-                    self.visible = true;
-                    if let Some(layered) = self.layered.as_mut() {
-                        layered.show();
-                    }
-                }
-                self.particles.clear();
-                self.active_bubble = None;
-                self.bubble_until = None;
-                self.bubble_hold_until = None;
-                self.last_tick = Instant::now();
-                self.last_dpi_check = Instant::now()
-                    .checked_sub(Duration::from_secs(2))
-                    .unwrap_or_else(Instant::now);
-                self.last_render = None;
-                self.last_position = None;
-                self.last_active_bubble = None;
-                self.last_particles_active = false;
-                self.save_state();
-                self.last_save = Instant::now();
-            }
+            TrayAction::Recall => self.recall_pet(),
             TrayAction::ResetOnboarding => {
                 self.config.onboarded = false;
                 self.onboarding_pending = true;
@@ -857,6 +850,37 @@ impl App {
             tray.set_state(state);
         }
         self.last_tray_status = Some(state.status);
+    }
+
+    fn recall_pet(&mut self) {
+        let work = system::primary_work_area();
+        if let Some(pet) = self.pet.as_mut() {
+            pet.recall(work);
+        }
+        if !self.visible {
+            self.visible = true;
+            if let Some(layered) = self.layered.as_mut() {
+                layered.show();
+            }
+        }
+        self.particles.clear();
+        self.active_bubble = None;
+        self.bubble_until = None;
+        self.bubble_hold_until = None;
+        self.last_tick = Instant::now();
+        self.last_dpi_check = Instant::now()
+            .checked_sub(Duration::from_secs(2))
+            .unwrap_or_else(Instant::now);
+        self.last_render = None;
+        self.last_position = None;
+        self.last_active_bubble = None;
+        self.last_particles_active = false;
+        self.save_state();
+        self.last_save = Instant::now();
+        if let Some(tray) = self.tray.as_ref() {
+            tray.set_state(self.tray_state());
+        }
+        self.last_tray_status = Some(self.pet_status());
     }
 
     fn maybe_adjust_dpi(&mut self) {
@@ -1199,6 +1223,20 @@ fn bubble_alpha_hit(
 
     let index = ((local_y as u32 * image.width + local_x as u32) * 4 + 3) as usize;
     image.rgba.get(index).is_some_and(|alpha| *alpha > 8)
+}
+
+#[cfg(windows)]
+fn show_fatal_box(message: &str) {
+    let text: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
+    let title: Vec<u16> = "desk-pet failed".encode_utf16().chain(Some(0)).collect();
+    unsafe {
+        MessageBoxW(
+            None,
+            PCWSTR(text.as_ptr()),
+            PCWSTR(title.as_ptr()),
+            MB_OK | MB_ICONERROR,
+        );
+    }
 }
 
 #[cfg(windows)]
