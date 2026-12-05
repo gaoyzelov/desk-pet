@@ -18,6 +18,7 @@ pub struct BubbleBank {
     pub kinds: Vec<BubbleKind>,
     pub max_width: u32,
     pub max_height: u32,
+    pub font_scale: f32,
     last_pick: RefCell<HashMap<BubbleKind, usize>>,
 }
 
@@ -58,7 +59,8 @@ const MARGIN_X: u32 = 8;
 const MARGIN_TOP: u32 = 10;
 
 impl BubbleBank {
-    pub fn render(pet: PetKind) -> Result<Self> {
+    pub fn render(pet: PetKind, font_scale: f32) -> Result<Self> {
+        let font_scale = font_scale.clamp(0.5, 2.5);
         let mut font_system = FontSystem::new();
         font_system.db_mut().load_font_data(SMILEY_SANS.to_vec());
         let family = font_system
@@ -90,8 +92,8 @@ impl BubbleBank {
                 *kind,
                 text,
                 &family,
-                32.0,
-                420.0,
+                32.0 * font_scale,
+                420.0 * font_scale,
             )?;
             max_width = max_width.max(image.width);
             max_height = max_height.max(image.height);
@@ -104,6 +106,7 @@ impl BubbleBank {
             kinds,
             max_width,
             max_height,
+            font_scale,
             last_pick: RefCell::new(HashMap::new()),
         })
     }
@@ -594,6 +597,15 @@ mod tests {
             Some(1)
         );
         assert_eq!(pick_index(&kinds, BubbleKind::Angry, None, |_| 0), None);
+    }
+
+    #[test]
+    fn font_scale_changes_bubble_dimensions() {
+        let small = BubbleBank::render(PetKind::GumBot, 1.0).unwrap();
+        let large = BubbleBank::render(PetKind::GumBot, 1.25).unwrap();
+        assert!(large.max_width > small.max_width);
+        assert!(large.max_height > small.max_height);
+        assert!(large.font_scale > small.font_scale);
     }
 
     #[test]

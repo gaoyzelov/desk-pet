@@ -250,6 +250,7 @@ impl App {
             config.base_dpi
         };
         let physical_scale = effective_scale(config.scale, current_dpi, base_dpi);
+        let ui_scale = ui_scale(physical_scale);
         let render_factor = pet_kind.render_factor();
         let sprite_size = (
             (sheet.crop.width as f32 * physical_scale as f32 * render_factor)
@@ -260,7 +261,8 @@ impl App {
                 .max(1.0) as u32,
         );
 
-        let bubble_bank = BubbleBank::render(pet_kind).context("render speech bubbles")?;
+        let bubble_bank =
+            BubbleBank::render(pet_kind, ui_scale).context("render speech bubbles")?;
         let window_width = sprite_size.0.max(bubble_bank.max_width + 24);
         let window_height = sprite_size.1 + bubble_bank.max_height + 10;
         let window_size = (window_width, window_height);
@@ -388,6 +390,7 @@ impl App {
         self.current_dpi = current_dpi;
         self.current_physical_scale = physical_scale;
         self.last_dpi_check = Instant::now();
+        self.particles.set_scale(ui_scale);
         self.onboarding_pending = !self.config.onboarded;
         self.bubble_hold_until = None;
         self.last_tray_status = Some("摸鱼中");
@@ -948,6 +951,7 @@ impl App {
             bail!("pet window is not ready");
         }
         let scale = scale.clamp(1, 10);
+        let ui_scale = ui_scale(scale);
         let same_kind = kind == self.pet_kind;
         let sheet = if same_kind {
             self.sheet
@@ -957,10 +961,15 @@ impl App {
         } else {
             std::rc::Rc::new(assets::load_pet(kind)?)
         };
-        let new_bank = if same_kind {
+        let bank_is_current = same_kind
+            && self
+                .bubble_bank
+                .as_ref()
+                .is_some_and(|bank| (bank.font_scale - ui_scale).abs() < 0.001);
+        let new_bank = if bank_is_current {
             None
         } else {
-            Some(BubbleBank::render(kind).context("render speech bubbles")?)
+            Some(BubbleBank::render(kind, ui_scale).context("render speech bubbles")?)
         };
         let (bank_width, bank_height) = match new_bank.as_ref() {
             Some(bank) => (bank.max_width, bank.max_height),
@@ -1011,6 +1020,8 @@ impl App {
         self.window_size = window_size;
         self.current_physical_scale = scale;
         self.pet_kind = kind;
+        self.particles.set_scale(ui_scale);
+        self.particles.clear();
 
         if !same_kind {
             if let Some(pet) = self.pet.as_mut() {
@@ -1019,7 +1030,6 @@ impl App {
             self.active_bubble = None;
             self.bubble_until = None;
             self.bubble_hold_until = None;
-            self.particles.clear();
             if let Some(tray) = self.tray.as_ref() {
                 match tray::icon_from_sheet(&sheet, kind.animations().idle.row, kind) {
                     Ok(icon) => tray.set_icon(icon),
@@ -1078,10 +1088,7 @@ impl App {
     }
 
     fn particle_anchors(&self) -> (f32, f32, f32) {
-        let cx = self.window_size.0 as f32 * 0.5;
-        let head = self.sprite_offset.1 as f32 + 44.0;
-        let feet = self.window_size.1 as f32 - 14.0;
-        (cx, head, feet)
+        particle_anchors_for(self.window_size, self.sprite_offset, self.sprite_size)
     }
 
     fn show_bubble(&mut self, kind: BubbleKind, now: Instant) -> bool {
@@ -1356,6 +1363,21 @@ fn confirm_exit_without_tray() -> bool {
     }
 }
 
+fn ui_scale(physical_scale: u32) -> f32 {
+    (physical_scale as f32 / 4.0).clamp(0.5, 2.5)
+}
+
+fn particle_anchors_for(
+    window_size: (u32, u32),
+    sprite_offset: (i32, i32),
+    sprite_size: (u32, u32),
+) -> (f32, f32, f32) {
+    let cx = window_size.0 as f32 * 0.5;
+    let top = sprite_offset.1 as f32;
+    let height = sprite_size.1 as f32;
+    (cx, top + height * 0.20, top + height * 0.92)
+}
+
 fn effective_scale(config_scale: u32, current_dpi: u32, base_dpi: u32) -> u32 {
     if base_dpi == 0 {
         return config_scale.clamp(1, 10);
@@ -1422,6 +1444,23 @@ mod tests {
         assert!(!text.contains("音效"));
         assert!(!text.contains("素材"));
         assert!(!text.contains("右键"));
+    }
+
+    #[test]
+    fn ui_scale_tracks_physical_scale() {
+        assert_eq!(ui_scale(4), 1.0);
+        assert!(ui_scale(3) < 1.0);
+        assert!(ui_scale(5) > 1.0);
+        assert_eq!(ui_scale(1), 0.5);
+        assert_eq!(ui_scale(20), 2.5);
+    }
+
+    #[test]
+    fn particle_anchors_follow_sprite_size() {
+        let (_, head, feet) = particle_anchors_for((100, 200), (10, 50), (80, 120));
+        assert!(head > 50.0);
+        assert!(feet < 170.0);
+        assert!(head < feet);
     }
 
     #[test]

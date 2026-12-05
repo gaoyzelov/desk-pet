@@ -24,11 +24,19 @@ struct Particle {
 
 pub struct Particles {
     list: Vec<Particle>,
+    scale: f32,
 }
 
 impl Particles {
     pub fn new() -> Self {
-        Self { list: Vec::new() }
+        Self {
+            list: Vec::new(),
+            scale: 1.0,
+        }
+    }
+
+    pub fn set_scale(&mut self, scale: f32) {
+        self.scale = scale.clamp(0.5, 2.5);
     }
 
     pub fn is_empty(&self) -> bool {
@@ -94,13 +102,13 @@ impl Particles {
 
             self.list.push(Particle {
                 kind,
-                x: x + jitter_x,
-                y: y + jitter_y,
-                vx,
-                vy,
+                x: x + jitter_x * self.scale,
+                y: y + jitter_y * self.scale,
+                vx: vx * self.scale,
+                vy: vy * self.scale,
                 life,
                 max_life: life,
-                size,
+                size: size * self.scale,
                 color,
             });
         }
@@ -112,9 +120,9 @@ impl Particles {
             particle.x += particle.vx * dt;
             particle.y += particle.vy * dt;
             match particle.kind {
-                ParticleKind::Sweat => particle.vy += 210.0 * dt,
+                ParticleKind::Sweat => particle.vy += 210.0 * self.scale * dt,
                 ParticleKind::Dust => {
-                    particle.vy += 24.0 * dt;
+                    particle.vy += 24.0 * self.scale * dt;
                     particle.vx *= 0.985;
                 }
                 _ => {}
