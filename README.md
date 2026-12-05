@@ -112,7 +112,7 @@ assets/         Gum Bot / Mimic 素材、Last tick 历史素材、得意黑字�
 
 ## 版权与下架声明
 
-本项目是个人开源项目。所有素材版权归原作者所有，代码使用 MIT OR Apache-2.0。
+本项目是个人开源项目。所有素材版权归原作者所有，代码使用 Apache-2.0。
 
 如果你认为本仓库中的任何素材侵犯了你的权益，请通过
 [GitHub Issues](https://github.com/gaoyzelov/desk-pet/issues) 联系，我们会在确认后立即删除相关内容。
@@ -122,7 +122,7 @@ Last Tick 黑猫素材按仓库所有者要求保留并接入角色选择；若�
 
 ## 许可证
 
-- 代码：`MIT OR Apache-2.0`，可任选其一；见 `LICENSE-MIT` 与 `LICENSE-APACHE`
+- 代码：`Apache-2.0`；见 `LICENSE`
 - 素材：Gum Bot / Mimic 为 CC0；Last Tick 黑猫按其作者条款不可单独再分发；字体采用 SIL OFL 1.1。详见 `assets/CREDITS.md`
 
 ## 已知限制
