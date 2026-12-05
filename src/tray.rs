@@ -29,8 +29,6 @@ pub enum TrayAction {
     ToggleQuiet,
     ToggleAlwaysOnTop,
     ToggleAutostart,
-    Recall,
-    ResetOnboarding,
     About,
     Quit,
 }
@@ -46,8 +44,6 @@ struct TrayIds {
     quiet_tray: MenuId,
     top_tray: MenuId,
     autostart_tray: MenuId,
-    recall_tray: MenuId,
-    reset_tray: MenuId,
     about_tray: MenuId,
     quit_tray: MenuId,
     visible_ctx: MenuId,
@@ -60,8 +56,6 @@ struct TrayIds {
     quiet_ctx: MenuId,
     top_ctx: MenuId,
     autostart_ctx: MenuId,
-    recall_ctx: MenuId,
-    reset_ctx: MenuId,
     about_ctx: MenuId,
     quit_ctx: MenuId,
 }
@@ -116,8 +110,6 @@ impl Tray {
         let tray_quiet = CheckMenuItem::new("闭嘴模式", true, state.quiet, None);
         let tray_top = CheckMenuItem::new("窗口置顶", true, state.always_on_top, None);
         let tray_autostart = CheckMenuItem::new("开机自启", true, state.autostart, None);
-        let recall_tray = MenuItem::new("召回宠物", true, None);
-        let reset_tray = MenuItem::new("重置首次提示", true, None);
         let about_tray = MenuItem::new("关于 desk-pet", true, None);
         let quit_tray = MenuItem::new("退出", true, None);
         let separator = PredefinedMenuItem::separator();
@@ -135,8 +127,6 @@ impl Tray {
             .append(&tray_autostart)
             .context("tray autostart item")?;
         tray_menu.append(&separator).context("tray separator")?;
-        tray_menu.append(&recall_tray).context("tray recall item")?;
-        tray_menu.append(&reset_tray).context("tray reset item")?;
         tray_menu.append(&about_tray).context("tray about item")?;
         tray_menu.append(&separator2).context("tray separator 2")?;
         tray_menu.append(&quit_tray).context("tray quit item")?;
@@ -169,8 +159,6 @@ impl Tray {
         let ctx_quiet = CheckMenuItem::new("闭嘴模式", true, state.quiet, None);
         let ctx_top = CheckMenuItem::new("窗口置顶", true, state.always_on_top, None);
         let ctx_autostart = CheckMenuItem::new("开机自启", true, state.autostart, None);
-        let recall_ctx = MenuItem::new("召回宠物", true, None);
-        let reset_ctx = MenuItem::new("重置首次提示", true, None);
         let about_ctx = MenuItem::new("关于 desk-pet", true, None);
         let quit_ctx = MenuItem::new("退出", true, None);
         let ctx_separator = PredefinedMenuItem::separator();
@@ -190,8 +178,6 @@ impl Tray {
         context
             .append(&ctx_separator)
             .context("context separator")?;
-        context.append(&recall_ctx).context("context recall item")?;
-        context.append(&reset_ctx).context("context reset item")?;
         context.append(&about_ctx).context("context about item")?;
         context
             .append(&ctx_separator2)
@@ -209,8 +195,6 @@ impl Tray {
             quiet_tray: tray_quiet.id().clone(),
             top_tray: tray_top.id().clone(),
             autostart_tray: tray_autostart.id().clone(),
-            recall_tray: recall_tray.id().clone(),
-            reset_tray: reset_tray.id().clone(),
             about_tray: about_tray.id().clone(),
             quit_tray: quit_tray.id().clone(),
             visible_ctx: ctx_visible.id().clone(),
@@ -223,8 +207,6 @@ impl Tray {
             quiet_ctx: ctx_quiet.id().clone(),
             top_ctx: ctx_top.id().clone(),
             autostart_ctx: ctx_autostart.id().clone(),
-            recall_ctx: recall_ctx.id().clone(),
-            reset_ctx: reset_ctx.id().clone(),
             about_ctx: about_ctx.id().clone(),
             quit_ctx: quit_ctx.id().clone(),
         };
@@ -286,10 +268,6 @@ impl Tray {
             Some(TrayAction::ToggleAlwaysOnTop)
         } else if id == &self.ids.autostart_tray || id == &self.ids.autostart_ctx {
             Some(TrayAction::ToggleAutostart)
-        } else if id == &self.ids.recall_tray || id == &self.ids.recall_ctx {
-            Some(TrayAction::Recall)
-        } else if id == &self.ids.reset_tray || id == &self.ids.reset_ctx {
-            Some(TrayAction::ResetOnboarding)
         } else if id == &self.ids.about_tray || id == &self.ids.about_ctx {
             Some(TrayAction::About)
         } else if id == &self.ids.quit_tray || id == &self.ids.quit_ctx {
@@ -369,11 +347,11 @@ fn volume_label(volume: u8) -> &'static str {
 }
 
 pub fn icon_from_sheet(sheet: &PetSheet, row: u32, kind: PetKind) -> Result<Icon> {
-    let rgba = tray_icon_rgba(sheet, row, kind);
+    let rgba = tray_icon_rgba(sheet, row, kind)?;
     Icon::from_rgba(rgba, 64, 64).map_err(|err| anyhow!("invalid tray icon: {err:?}"))
 }
 
-fn tray_icon_rgba(sheet: &PetSheet, row: u32, kind: PetKind) -> Vec<u8> {
+fn tray_icon_rgba(sheet: &PetSheet, row: u32, kind: PetKind) -> Result<Vec<u8>> {
     const SIZE: u32 = 64;
     const MAX_PET: f32 = 46.0;
     const OUTER: f32 = 30.0;
@@ -391,6 +369,14 @@ fn tray_icon_rgba(sheet: &PetSheet, row: u32, kind: PetKind) -> Vec<u8> {
     } else {
         sheet.crop
     };
+    if row >= sheet.rows
+        || crop.width == 0
+        || crop.height == 0
+        || crop.x + crop.width > sheet.cell_width
+        || crop.y + crop.height > sheet.cell_height
+    {
+        anyhow::bail!("tray icon crop is outside the pet sheet");
+    }
     let sx = crop.x;
     let sy = crop.y + row * sheet.cell_height;
     let frame = image::imageops::crop_imm(&sheet.rgba, sx, sy, crop.width, crop.height).to_image();
@@ -440,5 +426,16 @@ fn tray_icon_rgba(sheet: &PetSheet, row: u32, kind: PetKind) -> Vec<u8> {
         }
     }
 
-    rgba
+    Ok(rgba)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_out_of_bounds_tray_row() {
+        let sheet = crate::assets::load_pet(PetKind::GumBot).unwrap();
+        assert!(tray_icon_rgba(&sheet, sheet.rows, PetKind::GumBot).is_err());
+    }
 }

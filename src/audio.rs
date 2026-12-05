@@ -39,11 +39,11 @@ impl Audio {
         let mut samples = synth(sound, pet);
         let volume = volume.clamp(0.0, 1.5);
         for sample in &mut samples {
-            *sample *= volume;
+            *sample = (*sample * volume).clamp(-1.0, 1.0);
         }
         let source = SamplesBuffer::new(
-            NonZero::new(1u16).unwrap(),
-            NonZero::new(44_100u32).unwrap(),
+            NonZero::new(1u16).expect("sample channels must be nonzero"),
+            NonZero::new(44_100u32).expect("sample rate must be nonzero"),
             samples,
         );
         self.sink.mixer().add(source);

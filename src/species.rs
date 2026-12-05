@@ -2,8 +2,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::anim::Clip;
 
-/// The selectable desktop pets. Both built-in pets use CC0 source art so the
-/// public repository can build without downloading proprietary assets.
+/// The selectable desktop pets. Gum Bot and Mimic use CC0 source art; the
+/// original Last Tick cat is license-restricted (see assets/CREDITS.md).
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PetKind {
@@ -53,6 +53,27 @@ impl PetKind {
             Self::Mimic => MIMIC,
             Self::LastTick => LAST_TICK,
         }
+    }
+}
+
+impl PetAnimations {
+    pub fn clips(self) -> [(&'static str, Clip); 14] {
+        [
+            ("idle", self.idle),
+            ("walk_left", self.walk_left),
+            ("walk_right", self.walk_right),
+            ("sleep_left", self.sleep_left),
+            ("sleep_right", self.sleep_right),
+            ("jump_left", self.jump_left),
+            ("jump_right", self.jump_right),
+            ("drag", self.drag),
+            ("land", self.land),
+            ("hiss", self.hiss),
+            ("yawn", self.yawn),
+            ("meow", self.meow),
+            ("scratch", self.scratch),
+            ("dead", self.dead),
+        ]
     }
 }
 

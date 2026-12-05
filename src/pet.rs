@@ -84,14 +84,8 @@ impl Pet {
             drag_vx: 0.0,
             drag_vy: 0.0,
             last_work: work,
-            sleep_after_secs: std::env::var("DESK_PET_SLEEP_SECS")
-                .ok()
-                .and_then(|value| value.parse().ok())
-                .unwrap_or(SLEEP_AFTER_SECS),
-            nap_after_secs: std::env::var("DESK_PET_NAP_SECS")
-                .ok()
-                .and_then(|value| value.parse().ok())
-                .unwrap_or(NAP_AFTER_SECS),
+            sleep_after_secs: env_secs("DESK_PET_SLEEP_SECS", SLEEP_AFTER_SECS),
+            nap_after_secs: env_secs("DESK_PET_NAP_SECS", NAP_AFTER_SECS),
             last_engaged: 0.0,
             wake_grace_until: 0.0,
             bubble_request: None,
@@ -541,6 +535,17 @@ impl Pet {
     }
 }
 
+fn env_secs(name: &str, default: f32) -> f32 {
+    parse_secs(std::env::var(name).ok().as_deref(), default)
+}
+
+fn parse_secs(value: Option<&str>, default: f32) -> f32 {
+    value
+        .and_then(|value| value.parse::<f32>().ok())
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .unwrap_or(default)
+}
+
 pub(crate) fn x_bounds(work: WorkArea, half_width: f32) -> (f32, f32) {
     let min = work.left as f32 + half_width;
     let max = work.right as f32 - half_width;
@@ -653,6 +658,16 @@ mod tests {
         assert_eq!(pet.x, work.center_x());
         assert_eq!(pet.y, work.bottom as f32);
         assert!(!pet.is_sleeping());
+    }
+
+    #[test]
+    fn invalid_env_seconds_fall_back_to_defaults() {
+        assert_eq!(parse_secs(Some("10"), 300.0), 10.0);
+        assert_eq!(parse_secs(Some("NaN"), 300.0), 300.0);
+        assert_eq!(parse_secs(Some("inf"), 300.0), 300.0);
+        assert_eq!(parse_secs(Some("0"), 300.0), 300.0);
+        assert_eq!(parse_secs(Some("-5"), 300.0), 300.0);
+        assert_eq!(parse_secs(None, 300.0), 300.0);
     }
 
     #[test]

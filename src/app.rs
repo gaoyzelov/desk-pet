@@ -50,7 +50,7 @@ pub fn run() {
 }
 
 fn run_inner() -> Result<()> {
-    let Some(single_instance) = single_instance::acquire() else {
+    let Some(mut single_instance) = single_instance::acquire()? else {
         single_instance::request_recall();
         return Ok(());
     };
@@ -68,7 +68,7 @@ fn run_inner() -> Result<()> {
     let recall_proxy = proxy.clone();
     single_instance.spawn_recall_listener(move || {
         let _ = recall_proxy.send_event(AppEvent::Recall);
-    });
+    })?;
 
     event_loop.set_control_flow(ControlFlow::Wait);
     let mut app = App::default();
@@ -169,7 +169,9 @@ impl ApplicationHandler<AppEvent> for App {
             return;
         }
         if let Err(err) = self.start(event_loop) {
-            logging::error(&format!("desk-pet failed to start: {err:#}"));
+            let message = format!("desk-pet failed to start: {err:#}");
+            logging::error(&message);
+            show_fatal_box(&message);
             event_loop.exit();
         }
     }
@@ -292,7 +294,13 @@ impl App {
         }
 
         let tray_icon =
-            tray::icon_from_sheet(&sheet, pet_kind.animations().idle.row, pet_kind).ok();
+            match tray::icon_from_sheet(&sheet, pet_kind.animations().idle.row, pet_kind) {
+                Ok(icon) => Some(icon),
+                Err(err) => {
+                    logging::error(&format!("failed to create tray icon: {err:#}"));
+                    None
+                }
+            };
         let renderer = Renderer::new(sprite_size.0, sprite_size.1, std::rc::Rc::clone(&sheet))?;
 
         match autostart::repair_if_stale() {
@@ -343,7 +351,7 @@ impl App {
             window_size,
             None,
             None,
-        );
+        )?;
         layered.write_bgra(&canvas)?;
 
         let position = window_position(pet.x, pet.y, window_size);
@@ -512,7 +520,7 @@ impl App {
             self.onboarding_pending = false;
             self.config.onboarded = true;
             self.config.save();
-            if self.show_bubble(BubbleKind::Onboard, now) {
+            if !self.quiet && self.show_bubble(BubbleKind::Onboard, now) {
                 self.bubble_hold_until = Some(now + Duration::from_secs(5));
             }
         }
@@ -563,16 +571,26 @@ impl App {
         let position_changed = self.last_position != Some(position);
 
         if frame_changed || position_changed {
-            if frame_changed {
-                self.render_pixels(frame, row, position);
+            let rendered = if frame_changed {
+                self.render_pixels(frame, row, position)
             } else if let Some(layered) = self.layered.as_mut() {
-                let _ = layered.present(position.0, position.1);
-            }
+                match layered.present(position.0, position.1) {
+                    Ok(()) => true,
+                    Err(err) => {
+                        logging::error(&format!("failed to present pet frame: {err:#}"));
+                        false
+                    }
+                }
+            } else {
+                false
+            };
 
-            self.last_render = Some((row, frame));
-            self.last_position = Some(position);
-            self.last_active_bubble = self.active_bubble;
-            self.last_particles_active = particles_active;
+            if rendered {
+                self.last_render = Some((row, frame));
+                self.last_position = Some(position);
+                self.last_active_bubble = self.active_bubble;
+                self.last_particles_active = particles_active;
+            }
         }
 
         if self.last_save.elapsed() >= SAVE_INTERVAL {
@@ -614,7 +632,7 @@ impl App {
         Duration::from_millis(50)
     }
 
-    fn render_pixels(&mut self, frame: u32, row: u32, position: (i32, i32)) {
+    fn render_pixels(&mut self, frame: u32, row: u32, position: (i32, i32)) -> bool {
         let sprite_size = self.sprite_size;
         let sprite_offset = self.sprite_offset;
         let window_size = self.window_size;
@@ -627,31 +645,40 @@ impl App {
         });
 
         let Some(renderer) = self.renderer.as_ref() else {
-            return;
+            return false;
         };
         let Some(layered) = self.layered.as_mut() else {
-            return;
+            return false;
         };
 
-        match renderer.render_frame(frame, row) {
-            Ok(sprite) => {
-                compose_frame(
-                    &mut self.canvas,
-                    &sprite,
-                    sprite_size,
-                    sprite_offset,
-                    window_size,
-                    bubble,
-                    Some(&self.particles),
-                );
-                if let Err(err) = layered.write_bgra(&self.canvas) {
-                    logging::error(&format!("failed to upload pet frame: {err:#}"));
-                } else if let Err(err) = layered.present(position.0, position.1) {
-                    logging::error(&format!("failed to present pet frame: {err:#}"));
-                }
+        let sprite = match renderer.render_frame(frame, row) {
+            Ok(sprite) => sprite,
+            Err(err) => {
+                logging::error(&format!("failed to render pet frame: {err:#}"));
+                return false;
             }
-            Err(err) => logging::error(&format!("failed to render pet frame: {err:#}")),
+        };
+        if let Err(err) = compose_frame(
+            &mut self.canvas,
+            &sprite,
+            sprite_size,
+            sprite_offset,
+            window_size,
+            bubble,
+            Some(&self.particles),
+        ) {
+            logging::error(&format!("failed to compose pet frame: {err:#}"));
+            return false;
         }
+        if let Err(err) = layered.write_bgra(&self.canvas) {
+            logging::error(&format!("failed to upload pet frame: {err:#}"));
+            return false;
+        }
+        if let Err(err) = layered.present(position.0, position.1) {
+            logging::error(&format!("failed to present pet frame: {err:#}"));
+            return false;
+        }
+        true
     }
 
     fn tray_state(&self) -> TrayState {
@@ -828,14 +855,6 @@ impl App {
                         logging::error(&format!("failed to update autostart: {err:#}"));
                     }
                 }
-            }
-            TrayAction::Recall => self.recall_pet(),
-            TrayAction::ResetOnboarding => {
-                self.config.onboarded = false;
-                self.onboarding_pending = true;
-                self.bubble_hold_until = None;
-                self.config.save();
-                logging::info("onboarding reset");
             }
             TrayAction::About => show_about_box(),
             TrayAction::Quit => {
@@ -1036,10 +1055,11 @@ impl App {
                 window_position(pet.x, pet.y, window_size),
             )
         };
-        self.render_pixels(frame, row, position);
-        self.last_render = Some((row, frame));
-        self.last_position = Some(position);
-        self.last_active_bubble = self.active_bubble;
+        if self.render_pixels(frame, row, position) {
+            self.last_render = Some((row, frame));
+            self.last_position = Some(position);
+            self.last_active_bubble = self.active_bubble;
+        }
         Ok(())
     }
 
@@ -1152,28 +1172,66 @@ fn compose_frame(
     window_size: (u32, u32),
     bubble: Option<(&BubbleImage, (i32, i32))>,
     particles: Option<&Particles>,
-) {
+) -> Result<()> {
     let (window_w, window_h) = window_size;
-    out.clear();
-    out.resize((window_w * window_h * 4) as usize, 0);
-
+    if window_w == 0 || window_h == 0 {
+        bail!("window size is zero");
+    }
     let (sprite_w, sprite_h) = sprite_size;
     let (offset_x, offset_y) = sprite_offset;
+    if offset_x < 0 || offset_y < 0 {
+        bail!("sprite offset is negative");
+    }
+    if offset_x as u32 + sprite_w > window_w || offset_y as u32 + sprite_h > window_h {
+        bail!("sprite does not fit the window");
+    }
+    let sprite_len = (sprite_w as usize)
+        .checked_mul(sprite_h as usize)
+        .and_then(|value| value.checked_mul(4))
+        .ok_or_else(|| anyhow::anyhow!("sprite size overflow"))?;
+    if sprite.len() != sprite_len {
+        bail!(
+            "sprite buffer size mismatch: got {}, expected {sprite_len}",
+            sprite.len()
+        );
+    }
+    let canvas_len = (window_w as usize)
+        .checked_mul(window_h as usize)
+        .and_then(|value| value.checked_mul(4))
+        .ok_or_else(|| anyhow::anyhow!("window buffer size overflow"))?;
+    out.clear();
+    out.resize(canvas_len, 0);
+
+    let row_len = sprite_w as usize * 4;
     for y in 0..sprite_h {
-        let src_start = (y * sprite_w * 4) as usize;
-        let src_end = src_start + (sprite_w * 4) as usize;
-        let dst_start = (((offset_y + y as i32) as u32 * window_w + offset_x as u32) * 4) as usize;
-        out[dst_start..dst_start + (sprite_w * 4) as usize]
-            .copy_from_slice(&sprite[src_start..src_end]);
+        let src_start = y as usize * row_len;
+        let dst_start =
+            ((offset_y as u32 + y) as usize * window_w as usize + offset_x as usize) * 4;
+        let dst_end = dst_start + row_len;
+        let Some(dst) = out.get_mut(dst_start..dst_end) else {
+            bail!("sprite destination is outside the canvas");
+        };
+        dst.copy_from_slice(&sprite[src_start..src_start + row_len]);
     }
 
     if let Some((bubble, offset)) = bubble {
+        let bubble_len = (bubble.width as usize)
+            .checked_mul(bubble.height as usize)
+            .and_then(|value| value.checked_mul(4))
+            .ok_or_else(|| anyhow::anyhow!("bubble size overflow"))?;
+        if bubble.rgba.len() != bubble_len {
+            bail!(
+                "bubble buffer size mismatch: got {}, expected {bubble_len}",
+                bubble.rgba.len()
+            );
+        }
         blend_bubble(out, window_w, window_h, bubble, offset);
     }
 
     if let Some(particles) = particles {
         particles.render(out, window_w, window_h);
     }
+    Ok(())
 }
 
 fn blend_bubble(
@@ -1241,10 +1299,7 @@ fn show_fatal_box(message: &str) {
 
 #[cfg(windows)]
 fn show_about_box() {
-    let message = format!(
-        "desk-pet {}\n\n一台成精的小电视、一只宝箱怪，或一只倒着走的黑猫。\n可以随时在托盘菜单里换角色。\n\n角色素材：Gum Bot（GrafxKid）/ Mimic（LuizMelo）为 CC0；Last Tick 黑猫版权归原作者\n字体：Smiley Sans / 得意黑（SIL OFL 1.1）\n音效：每个角色独立程序化合成\n\n右键或托盘菜单可以调整我。",
-        env!("CARGO_PKG_VERSION")
-    );
+    let message = about_text();
     let text: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
     let title: Vec<u16> = "关于 desk-pet".encode_utf16().chain(Some(0)).collect();
     unsafe {
@@ -1255,6 +1310,48 @@ fn show_about_box() {
             MB_OK | MB_ICONINFORMATION,
         );
     }
+}
+
+fn about_text() -> String {
+    let authors = env!("CARGO_PKG_AUTHORS");
+    let authors = if authors.is_empty() {
+        "gaozelov"
+    } else {
+        authors
+    };
+    format!(
+        concat!(
+            "desk-pet {}
+
+",
+            "一台成精的小电视、一只宝箱怪，或一只倒着走的黑猫。
+",
+            "可以随时在托盘菜单里换角色。
+
+",
+            "作者：{}
+",
+            "仓库：{}
+",
+            "许可：{}
+
+",
+            "角色素材：Gum Bot（GrafxKid）/ Mimic（LuizMelo）为 CC0；
+",
+            "Last Tick 黑猫版权归原作者，条款见 assets/CREDITS.md。
+",
+            "字体：Smiley Sans / 得意黑（SIL OFL 1.1）
+",
+            "音效：每个角色独立程序化合成
+
+",
+            "右键或托盘菜单可以调整我。"
+        ),
+        env!("CARGO_PKG_VERSION"),
+        authors,
+        env!("CARGO_PKG_REPOSITORY"),
+        env!("CARGO_PKG_LICENSE"),
+    )
 }
 
 #[cfg(windows)]
@@ -1313,12 +1410,31 @@ mod tests {
     }
 
     #[test]
+    fn compose_frame_rejects_bad_sizes_and_offsets() {
+        let mut canvas = Vec::new();
+        assert!(compose_frame(&mut canvas, &[0; 4], (2, 2), (0, 0), (2, 2), None, None).is_err());
+        assert!(compose_frame(&mut canvas, &[0; 16], (2, 2), (1, 0), (2, 2), None, None).is_err());
+        assert!(compose_frame(&mut canvas, &[0; 16], (2, 2), (0, 0), (2, 2), None, None).is_ok());
+    }
+
+    #[test]
     fn hidden_pet_ticks_are_low_frequency() {
         let app = App {
             visible: false,
             ..App::default()
         };
         assert_eq!(app.tick_interval(), HIDDEN_TICK);
+    }
+
+    #[test]
+    fn about_text_contains_project_metadata() {
+        let text = about_text();
+        assert!(text.contains("desk-pet"));
+        assert!(text.contains("gaozelov"));
+        assert!(text.contains("github.com/gaoyzelov/desk-pet"));
+        assert!(text.contains("Apache-2.0"));
+        assert!(text.contains("CC0"));
+        assert!(text.contains("Last Tick"));
     }
 
     #[test]

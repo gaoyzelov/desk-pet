@@ -4,7 +4,13 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
 description = "A quirky animated desktop pet for Windows"
+authors = ["gaozelov"]
 repository = "https://github.com/gaoyzelov/desk-pet"
+homepage = "https://github.com/gaoyzelov/desk-pet"
+readme = "README.md"
+keywords = ["desktop-pet", "windows", "winit", "wgpu", "tray-icon"]
+categories = ["gui", "games"]
+publish = false
 license = "Apache-2.0"
 
 [features]

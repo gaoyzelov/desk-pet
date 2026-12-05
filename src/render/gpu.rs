@@ -1,5 +1,6 @@
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use bytemuck::{Pod, Zeroable};
+use std::time::Duration;
 use wgpu::{
     AddressMode, Backends, BindGroup, BindGroupDescriptor, BindGroupEntry,
     BindGroupLayoutDescriptor, BindGroupLayoutEntry, BindingResource, BindingType, BlendState,
@@ -42,6 +43,8 @@ pub struct GpuRenderer {
     uniform: Buffer,
     sheet_width: u32,
     sheet_height: u32,
+    sheet_columns: u32,
+    sheet_rows: u32,
     cell_width: u32,
     cell_height: u32,
     crop_x: u32,
@@ -264,6 +267,8 @@ impl GpuRenderer {
             uniform,
             sheet_width,
             sheet_height,
+            sheet_columns: sheet.columns,
+            sheet_rows: sheet.rows,
             cell_width: sheet.cell_width,
             cell_height: sheet.cell_height,
             crop_x: sheet.crop.x,
@@ -274,6 +279,13 @@ impl GpuRenderer {
     }
 
     pub fn render_frame(&self, column: u32, row: u32) -> Result<Vec<u8>> {
+        if column >= self.sheet_columns || row >= self.sheet_rows {
+            bail!(
+                "sprite frame {column},{row} outside {}x{} sheet",
+                self.sheet_columns,
+                self.sheet_rows
+            );
+        }
         let u0 = (self.crop_x + column * self.cell_width) as f32 / self.sheet_width as f32;
         let v0 = (self.crop_y + row * self.cell_height) as f32 / self.sheet_height as f32;
         let u1 = (self.crop_x + column * self.cell_width + self.crop_width) as f32
@@ -346,26 +358,33 @@ impl GpuRenderer {
             let _ = sender.send(result);
         });
 
-        self.device
-            .poll(PollType::wait_indefinitely())
-            .map_err(|err| anyhow!("device poll failed: {err:?}"))?;
-        receiver
-            .recv()
-            .context("readback callback was dropped")?
-            .map_err(|err| anyhow!("readback failed: {err:?}"))?;
+        let result = (|| -> Result<Vec<u8>> {
+            self.device
+                .poll(PollType::Wait {
+                    submission_index: None,
+                    timeout: Some(Duration::from_secs(2)),
+                })
+                .map_err(|err| anyhow!("device poll failed: {err:?}"))?;
+            receiver
+                .recv_timeout(Duration::from_secs(2))
+                .context("readback callback timed out or was dropped")?
+                .map_err(|err| anyhow!("readback failed: {err:?}"))?;
 
-        let data = slice
-            .get_mapped_range()
-            .map_err(|err| anyhow!("map readback range failed: {err:?}"))?;
-        let row_bytes = (self.width * 4) as usize;
-        let mut out = Vec::with_capacity(row_bytes * self.height as usize);
-        for row in 0..self.height as usize {
-            let start = row * self.padded_row as usize;
-            out.extend_from_slice(&data[start..start + row_bytes]);
-        }
-        drop(data);
+            let data = slice
+                .get_mapped_range()
+                .map_err(|err| anyhow!("map readback range failed: {err:?}"))?;
+            let row_bytes = (self.width * 4) as usize;
+            let mut out = Vec::with_capacity(row_bytes * self.height as usize);
+            for row in 0..self.height as usize {
+                let start = row * self.padded_row as usize;
+                out.extend_from_slice(&data[start..start + row_bytes]);
+            }
+            drop(data);
+            Ok(out)
+        })();
+        // Always unmap, including poll/timeout/map failures, so a later frame
+        // can retry instead of failing validation on a still-mapped buffer.
         self.readback.unmap();
-
-        Ok(out)
+        result
     }
 }

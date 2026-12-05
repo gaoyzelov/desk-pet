@@ -57,8 +57,10 @@ pub fn set_enabled(enabled: bool) -> Result<()> {
         let value = format!("\"{exe}\"");
         key.set_value(VALUE_NAME, &value)
             .context("write autostart value")?;
-    } else {
-        let _ = key.delete_value(VALUE_NAME);
+    } else if let Err(err) = key.delete_value(VALUE_NAME)
+        && err.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(err).context("delete autostart value");
     }
 
     Ok(())
@@ -74,7 +76,9 @@ fn stored_command() -> Option<String> {
 
 fn current_exe_path() -> Result<String> {
     let exe: PathBuf = std::env::current_exe().context("resolve current exe")?;
-    Ok(exe.to_string_lossy().into_owned())
+    exe.to_str()
+        .map(ToOwned::to_owned)
+        .context("current exe path is not valid UTF-8")
 }
 
 fn parse_command_path(command: &str) -> Option<String> {

@@ -119,13 +119,23 @@ fn preserve_corrupt(path: &Path) {
     let backup = path.with_extension(format!("toml.corrupt-{stamp}"));
     match std::fs::rename(path, &backup) {
         Ok(()) => logging::warn(&format!("preserved corrupt config as {}", backup.display())),
-        Err(err) => {
-            let _ = std::fs::copy(path, &backup);
-            logging::error(&format!(
-                "failed to preserve corrupt config {}: {err}",
+        Err(rename_err) => match std::fs::copy(path, &backup) {
+            Ok(_) => match std::fs::remove_file(path) {
+                Ok(()) => logging::warn(&format!(
+                    "copied corrupt config to {} and removed the original",
+                    backup.display()
+                )),
+                Err(remove_err) => logging::error(&format!(
+                    "copied corrupt config to {} but could not remove {}: {remove_err}",
+                    backup.display(),
+                    path.display()
+                )),
+            },
+            Err(copy_err) => logging::error(&format!(
+                "failed to preserve corrupt config {}: rename: {rename_err}; copy: {copy_err}",
                 path.display()
-            ));
-        }
+            )),
+        },
     }
 }
 

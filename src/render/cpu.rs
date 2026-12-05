@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -7,7 +7,7 @@ use image::imageops::FilterType;
 
 use crate::assets::PetSheet;
 
-const CACHE_LIMIT: usize = 64;
+const CACHE_BYTE_LIMIT: usize = 32 * 1024 * 1024;
 
 type Frame = Rc<[u8]>;
 type FrameCache = RefCell<HashMap<(u32, u32), Frame>>;
@@ -19,6 +19,7 @@ pub struct CpuRenderer {
     width: u32,
     height: u32,
     cache: FrameCache,
+    cache_bytes: Cell<usize>,
 }
 
 impl CpuRenderer {
@@ -31,10 +32,18 @@ impl CpuRenderer {
             width,
             height,
             cache: RefCell::new(HashMap::new()),
+            cache_bytes: Cell::new(0),
         })
     }
 
     pub fn render_frame(&self, column: u32, row: u32) -> Result<Rc<[u8]>> {
+        if column >= self.sheet.columns || row >= self.sheet.rows {
+            bail!(
+                "sprite frame {column},{row} outside {}x{} sheet",
+                self.sheet.columns,
+                self.sheet.rows
+            );
+        }
         let key = (row, column);
         {
             let cache = self.cache.borrow();
@@ -67,12 +76,18 @@ impl CpuRenderer {
             target[3] = a;
         }
 
+        let frame_bytes = out.len();
         let frame: Rc<[u8]> = out.into();
+        if frame_bytes > CACHE_BYTE_LIMIT {
+            return Ok(frame);
+        }
         let mut cache = self.cache.borrow_mut();
-        if cache.len() >= CACHE_LIMIT {
+        if self.cache_bytes.get() + frame_bytes > CACHE_BYTE_LIMIT {
             cache.clear();
+            self.cache_bytes.set(0);
         }
         cache.insert(key, Rc::clone(&frame));
+        self.cache_bytes.set(self.cache_bytes.get() + frame_bytes);
         Ok(frame)
     }
 }

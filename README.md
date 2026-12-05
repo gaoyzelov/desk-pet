@@ -1,57 +1,97 @@
 # desk-pet
 
-一台常驻 Windows 桌面的小电视，或一只宝箱怪。抽象、搞怪、贱兮兮，走路还带点反骨。
+[![CI](https://github.com/gaoyzelov/desk-pet/actions/workflows/ci.yml/badge.svg)](https://github.com/gaoyzelov/desk-pet/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Platform: Windows 10/11 x64](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6.svg)]()
+[![MSRV: Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](Cargo.toml)
 
-## 功能
+一台常驻 Windows 桌面的小电视、一只宝箱怪，或一只倒着走的黑猫。抽象、搞怪、贱兮兮。
+
+> A quirky, transparent Windows desktop pet built with Rust, `winit` and a CPU
+> software renderer. Three selectable characters, synthesized voices and a lot of
+> attitude. Windows 10/11 x64 only.
+
+![desk-pet preview](docs/preview.png)
+
+## 项目简介
+
+desk-pet 是一个常驻桌面的像素宠物。它没有任务栏图标，透明背景、置顶显示，会自己走动、
+睡觉、被拖拽、被甩飞、碰瓷装死，并用得意黑气泡说一些不太礼貌的话。
+
+目前提供三只可切换角色：
+
+| 角色 | 风格 | 说明 |
+|---|---|---|
+| **Gum Bot 小电视** | 电子、故障、meta | 电子蜂鸣、静电、断电声 |
+| **Mimic 宝箱怪** | 贪吃、贱、会咬人 | 木质吱呀、咬合、闷响 |
+| **Last Tick 黑猫** | 初版角色、倒着走 | 合成喵叫、哈气、抓挠 |
+
+## 功能特性
 
 - 透明、置顶、无任务栏图标的桌面宠物窗口（分层窗口 + `UpdateLayeredWindow`）
-- 三种可切换的宠物：小电视 Gum Bot、宝箱怪 Mimic、黑猫 Last Tick；每个角色有独立台词和音色
+- 三只可切换宠物，每只有独立动画、中文/符号台词和程序化音色
 - 待机、走路、睡觉、拖拽、甩飞、落地、反应等行为
-- 连续戳到第 4 下（或偶尔自己摆烂）会**碰瓷装死**，过几秒自己爬起来
-- 用户长时间不理它（默认 3 分钟）会自己午睡；点击/光标靠近会醒来，醒后有冷却
-- **倒着走/倒着爬**是刻意保留的彩蛋；两个角色的行走映射都保留了反向趣味
-- 中文/符号气泡，得意黑 Smiley Sans Oblique，多套贱兮兮台词，按类型/时间轮换，同类不连续重复
-- 程序化合成音效：小电视用电子蜂鸣/静电/断电声，宝箱怪用木质吱呀/咬合/闷响；无外部音频文件
+- 连续戳第 4 下（或随机摆烂）触发**碰瓷装死**，过几秒自己爬起来
+- 长时间不理它会自己午睡；点击/光标靠近会醒来，醒后有冷却
+- Last Tick 保留“倒着走”的行走彩蛋
+- 中文/符号气泡，得意黑 Smiley Sans Oblique，同类台词不连续重复
 - 粒子：爱心、星星、Zzz、怒气、汗滴、落地灰尘
-- 托盘菜单 + 右键菜单：显示/隐藏、角色切换、尺寸 3x/4x/5x、音效、音量、闭嘴模式、置顶、开机自启、召回宠物、重置首次提示、关于、退出
-- 托盘 tooltip 会显示当前状态（摸鱼/巡逻/睡觉/被绑架/飞行/装死/已隐藏）
-- 配置与位置记忆，单实例互斥，开机自启（HKCU Run，exe 移动后自愈路径）
-- 首次启动会弹一次操作提示，之后不再重复
-- 深夜 00:00–05:00 会概率换成 emo 台词
+- 托盘/右键菜单：显示隐藏、角色子菜单、尺寸、音效、音量、闭嘴、置顶、开机自启、关于、退出
+- 托盘 tooltip 显示角色、状态（摸鱼/巡逻/睡觉/被绑架/飞行/装死/已隐藏）
+- 配置与位置记忆、原子保存、损坏配置备份、日志轮转、单实例
+- 再次启动 exe 会召回正在运行的宠物，而不是重复开一只
+- 开机自启（HKCU Run，exe 移动后自愈路径）
+- 深夜 00:00–04:59 有概率切换 emo 台词
 
-## 操作
+## 快速开始
 
-- **左键拖动**：抓住猫，松手会按拖动速度飞出去并落到任务栏上方
-- **左键单击**：戳一下；连续戳会炸毛；点气泡则关闭气泡，不会拖动猫
+### 方式一：下载便携版（发布后）
+
+从 [Releases](https://github.com/gaoyzelov/desk-pet/releases) 下载最新的 Windows x64 zip。
+
+1. 解压到任意目录；
+2. 双击 `desk-pet.exe`；
+3. 首次启动会显示操作提示；之后可通过右键菜单或托盘图标调整。
+
+> 当前版本没有代码签名，Windows SmartScreen 可能提示“未知发布者”。
+> 程序不联网、不请求管理员权限。
+
+### 方式二：从源码构建
+
+系统要求：
+
+- Windows 10 21H2+ 或 Windows 11，x64
+- Rust **1.88+**，MSVC 工具链（`rustup default stable-msvc`）
+- Visual Studio Build Tools 2022，勾选 **Desktop development with C++**（MSVC + Windows SDK）
+
+```powershell
+git clone https://github.com/gaoyzelov/desk-pet.git
+cd desk-pet
+cargo run --release --locked
+
+# 可选：wgpu 渲染（显存占用明显更高）
+cargo run --release --locked --features gpu
+```
+
+产物：`target\release\desk-pet.exe`。仓库自带运行所需素材，克隆后无需额外下载。
+
+## 使用
+
+- **左键拖动**：抓住宠物，松手按拖动速度甩出去，落到任务栏上方
+- **左键单击**：戳一下；连续戳会炸毛；点击气泡只关闭气泡，不拖宠物
 - **右键**：打开菜单
 - **托盘图标**：左键/右键打开同一套菜单
-- **再次启动 exe**：不会重复开一只，而是把正在运行的宠物召回到主屏底部
+- **再次启动 exe**：召回正在运行的宠物到主屏底部
+- **退出**：托盘/右键菜单 → 退出；程序会把位置和配置写回
 
-## 运行 / 构建
-
-```bash
-cargo run --release                 # 默认 CPU 渲染，不链接 wgpu
-cargo run --release --features gpu  # 可选 wgpu 渲染
-```
-
-Windows 需要 Rust MSVC 工具链（本机已配置）和 Visual Studio Build Tools。产物在
-`target/release/desk-pet.exe`，图标和版本信息已嵌入。默认构建约 6MB；wgpu 会显著增大体积和显存占用。
-
-> 仓库自带两套 CC0 宠物素材（小电视 Gum Bot、宝箱怪 Mimic），克隆后可直接构建，不需要额外下载。
-> 素材生成脚本见 `tools/prepare_assets.ps1`；原始素材与许可证说明分别在
-> `assets/pets/gumbot/` 和 `assets/pets/mimic/`。
-
-调试期间可用的环境变量：
-
-```bash
-DESK_PET_RENDER=gpu        # 用 wgpu 渲染（需要 --features gpu；否则忽略并记日志）
-DESK_PET_SLEEP_SECS=10     # 缩短进入睡眠的系统空闲阈值，方便测试
-DESK_PET_NAP_SECS=15       # 缩短宠物自己午睡的闲置阈值，方便测试
-```
+首次启动引导只显示一次。若需要再次查看，退出程序后把配置里的 `onboarded` 改为 `false`
+（菜单中已不提供“重置首次提示”）。
 
 ## 配置
 
-`%APPDATA%\desk-pet\config\config.toml`：
+配置文件：`%APPDATA%\desk-pet\config\config.toml`
+
+以下为示例（`base_dpi` 第一次运行后会写入实际值）：
 
 ```toml
 pet = "gum_bot"
@@ -66,67 +106,168 @@ last_x = 1234
 last_y = 1716
 ```
 
-- `pet`：`gum_bot`、`mimic` 或 `last_tick`，当前宠物角色
-- `quiet`：闭嘴模式，只关气泡
-- `sound`：音效开关
-- `volume`：0/1/2，对应低/中/高三档音量
-- `scale`：3/4/5，对应小/中/大
-- `onboarded`：是否已经看过首次启动提示
-- `base_dpi`：首次运行时的显示器 DPI，作为视觉大小基准；跨不同 DPI 显示器时按比例换算物理尺寸
-- `last_x/last_y`：宠物脚部位置（物理像素）
-- 每 10 秒、拖拽结束和退出时自动保存；配置采用临时文件 + 原子替换，损坏文件会备份为 `config.toml.corrupt-*`
+| 键 | 默认 | 取值 | 说明 |
+|---|---|---|---|
+| `pet` | `gum_bot` | `gum_bot` / `mimic` / `last_tick` | 当前宠物 |
+| `quiet` | `false` | bool | 闭嘴模式，只关气泡 |
+| `sound` | `true` | bool | 音效开关 |
+| `volume` | `1` | `0` / `1` / `2` | 低/中/高，实际增益约 0.35 / 0.7 / 1.0 |
+| `always_on_top` | `true` | bool | 窗口置顶 |
+| `onboarded` | `false` | bool | 是否已经看过首次引导 |
+| `scale` | `4` | `3` / `4` / `5` | 小/中/大 |
+| `base_dpi` | `0` | 0 或 ≥96 | 0 表示首次运行时记录当前 DPI |
+| `last_x` / `last_y` | 无 | i32 | 宠物脚部位置（物理像素） |
 
-运行日志/崩溃记录：`%APPDATA%\desk-pet\config\desk-pet.log`（超过 1MB 自动轮转到 `desk-pet.old.log`；崩溃时 release 版还会弹 MessageBox）。
+配置每 10 秒、拖拽结束和退出时保存。写入使用临时文件 + 原子替换；损坏文件会备份为
+`config.toml.corrupt-*`。
 
-## 目录
+运行日志：`%APPDATA%\desk-pet\config\desk-pet.log`。超过 1 MB 轮转到
+`desk-pet.old.log`。崩溃/启动失败会记录日志并弹出 MessageBox；debug 版另有控制台输出。
 
+### 环境变量
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `DESK_PET_RENDER=gpu` | CPU | 使用 wgpu 渲染；需要 `--features gpu`，否则忽略并记录日志 |
+| `DESK_PET_BACKEND` | DX12 + Vulkan | GPU 后端：`dx12` / `vulkan` / `gl` |
+| `DESK_PET_SLEEP_SECS` | `300` | 系统空闲进入深度睡眠的阈值 |
+| `DESK_PET_NAP_SECS` | `180` | 宠物自身闲置午睡的阈值 |
+
+## 架构
+
+```text
+main.rs → desk_pet::run() → app.rs 事件循环
+                              ├─ pet.rs 行为 FSM / 物理
+                              ├─ species.rs 角色与动画剪辑映射
+                              ├─ anim.rs 动画播放器
+                              ├─ assets.rs 嵌入精灵表加载/裁剪
+                              ├─ bubble.rs / bubble_lines.rs 气泡排版与台词
+                              ├─ particles.rs 粒子
+                              ├─ audio.rs 程序化音效
+                              ├─ render/ CPU 默认 + 可选 wgpu
+                              ├─ tray.rs 托盘/右键菜单与图标
+                              ├─ config.rs / logging.rs
+                              ├─ single_instance.rs 单实例与二次启动召回
+                              └─ platform/windows/ 分层窗口、DPI、自启
 ```
-src/
-  main.rs       程序入口（仅负责调用 desk_pet::run）
-  lib.rs        模块树、入口 re-export、App/Renderer/AppEvent 等核心类型
-  app.rs        事件循环、帧调度、菜单动作、气泡/粒子/音频编排
-  species.rs    宠物种类、每种宠物的动画剪辑映射
-  bubble_lines.rs 每个宠物独立的中文/符号台词池
-  pet.rs        行为 FSM（Idle/Walk/Sleep/Drag/Fall/Land/React）、物理、气泡/音效请求
-  anim.rs       动画剪辑与播放器
-  assets.rs     嵌入精灵表加载、裁剪
-  bubble.rs     得意黑气泡排版、气泡样式、台词池
-  particles.rs  粒子系统与绘制
-  audio.rs      程序化音效合成（rodio）
-  render/       CPU 软件渲染（默认）+ 可选 wgpu 渲染
-  platform/     Windows 分层窗口、工作区/光标/空闲时间、开机自启
-  tray.rs       托盘/右键菜单、动态托盘图标
-  config.rs     配置读写
-build.rs        winresource 嵌入 exe 图标/版本信息
-tools/          素材图集与图标生成脚本
-assets/         Gum Bot / Mimic 素材、Last tick 历史素材、得意黑字体及许可证、ICO
+
+| 模块 | 职责 |
+|---|---|
+| `src/main.rs` | 程序入口，只调用 `desk_pet::run()` |
+| `src/lib.rs` | 模块树、核心类型与入口 re-export |
+| `src/app.rs` | 事件循环、帧调度、菜单动作、气泡/粒子/音频编排 |
+| `src/pet.rs` | Idle/Walk/Sleep/Drag/Fall/Land/React/Dead 状态机与物理 |
+| `src/species.rs` | 三只宠物及各自动画剪辑 |
+| `src/assets.rs` | 精灵表解码、裁剪、行/列校验 |
+| `src/bubble.rs` / `src/bubble_lines.rs` | 气泡渲染与按角色分组的台词池 |
+| `src/render/cpu.rs` / `gpu.rs` | 软件渲染（默认）与可选 wgpu |
+| `src/platform/windows/` | 分层窗口、工作区/光标/DPI、开机自启 |
+| `src/tray.rs` | 托盘/右键菜单、角色子菜单、动态图标 |
+| `src/config.rs` / `src/logging.rs` | 配置原子读写、日志/崩溃记录 |
+| `src/single_instance.rs` | 命名互斥量 + 召回事件 |
+
+## 开发与测试
+
+```powershell
+cargo fmt --all -- --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
+cargo test --locked --features gpu
+cargo build --release --locked
+cargo build --release --locked --features gpu
 ```
 
-## 素材与授权
+CI 在 Windows runner 上运行 CPU/GPU 两条线的 fmt、clippy、test 和 release build，
+见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)。
 
-- 小电视 Gum Bot：GrafxKid，CC0 1.0；见 `assets/pets/gumbot/LICENSE.txt`
-- 宝箱怪 Mimic：LuizMelo《Monsters Creatures Fantasy 2》，CC0 1.0；见 `assets/pets/mimic/LICENSE.txt`
-- 字体：Smiley Sans / 得意黑，SIL OFL 1.1；见 `assets/fonts/OFL-SmileySans.txt`
-- 音效：全部运行时程序化合成，无外部音频素材
-- Last Tick 黑猫：初版角色，已恢复为第三只可选宠物；原始 PNG 位于 `assets/pets/lasttick64/`，作者条款不允许单独再分发素材文件
+素材生成脚本：
+
+- `tools/prepare_assets.ps1`：生成 Gum Bot / Mimic 透明图集（Last Tick 使用仓库内原图）
+- `tools/build_exe_icon.ps1`：生成多分辨率 exe 图标
+- `tools/build_readme_preview.ps1`：生成 README 预览图
+
+测试覆盖配置往返/原子保存/损坏备份、日志轮转、行为状态机、窄工作区、气泡选择/命中、
+音效有限性、动画剪辑边界、单实例路径等；GUI 集成、多显示器 DPI 和长时间浸泡仍需手动验收。
+
+## 素材与许可
+
+| 素材 | 作者 | 许可 | 运行时使用 |
+|---|---|---|---|
+| Gum Bot | GrafxKid | CC0 1.0 | 是 |
+| Mimic | LuizMelo | CC0 1.0 | 是 |
+| Last Tick 黑猫 | Last tick | 作者条款：禁止以文件形式再分发 | 是（`black.png`；ginger/white 仅存档） |
+| Smiley Sans / 得意黑 | atelierAnchor | SIL OFL 1.1（RFN `<Smiley>` / `<得意黑>`） | 是（嵌入字体） |
+| Pumpkin | shuaa | CC0 1.0 | 否（未使用候选） |
+| 应用图标 | gaozelov | 项目原创 | 是 |
+| 音效 | 项目代码 | 项目原创，运行时合成 | 是 |
+
+完整素材布局与说明见 [`assets/CREDITS.md`](assets/CREDITS.md)。
 
 ## 版权与下架声明
 
-本项目是个人开源项目。所有素材版权归原作者所有，代码使用 Apache-2.0。
+本项目是个人开源项目。源代码采用 **Apache-2.0**，见 [`LICENSE`](LICENSE)；
+Apache-2.0 **仅覆盖本仓库作者编写的源码**，不覆盖随附第三方素材。
 
 如果你认为本仓库中的任何素材侵犯了你的权益，请通过
 [GitHub Issues](https://github.com/gaoyzelov/desk-pet/issues) 联系，我们会在确认后立即删除相关内容。
 该声明仅提供下架联系渠道，不代表获得作者授权，也不替代素材本身的许可条款。
 
-Last Tick 黑猫素材按仓库所有者要求保留并接入角色选择；若原作者或权利人提出异议，将优先删除该目录及相关代码。
-
-## 许可证
-
-- 代码：`Apache-2.0`；见 `LICENSE`
-- 素材：Gum Bot / Mimic 为 CC0；Last Tick 黑猫按其作者条款不可单独再分发；字体采用 SIL OFL 1.1。详见 `assets/CREDITS.md`
+Last Tick 黑猫素材按仓库所有者要求保留并接入角色选择；若原作者或权利人提出异议，
+将优先删除该目录及相关代码。第三方声明汇总见
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
 
 ## 已知限制
 
-- Windows 专用（分层窗口实现）；macOS/Linux 尚未接入
-- 跨 DPI 时宠物本体按比例换算；气泡字体目前固定物理字号，极端跨 DPI 时气泡相对大小会变化
-- 未做自动更新/安装包；目前直接运行 exe
+- 仅支持 Windows 10/11 x64；非 Windows 目标当前不能编译
+- 气泡字体固定物理字号，极端 DPI 下相对大小会变化
+- 未提供安装包、代码签名、自动更新
+- GUI 集成、多显示器 DPI、长时间浸泡没有自动化测试
+- 托盘图标、气泡/粒子锚点在 DPI 切换后的视觉微调仍可继续优化
+
+## FAQ / 卸载
+
+- **SmartScreen 提示未知发布者**：当前 exe 未签名；确认来源后选择“更多信息 → 仍要运行”。
+- **没有声音**：检查托盘“音效”开关、系统默认输出设备；日志中会有音频设备错误。
+- **托盘图标不见了**：Windows 可能把它收进了溢出区；程序本身仍在运行，可再次启动 exe 召回。
+- **多显示器/DPI**：宠物会按当前显示器 DPI 换算大小；跨屏可能有一次短暂重建。
+- **卸载**：退出程序，删除 exe；删除 `%APPDATA%\desk-pet`；如开启过开机自启，删除
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\desk-pet`。
+
+## 贡献
+
+欢迎 Issue 和 PR。提交前请：
+
+1. 运行上面的 fmt / clippy / test；
+2. 说明行为变化和手动验证步骤；
+3. 不要提交来源不明的素材；
+4. 保持“倒着走、贱兮兮”的人设，但不要引入隐私采集、联网或遥测。
+
+详见 [`CONTRIBUTING.md`](CONTRIBUTING.md)。安全问题请按 [`SECURITY.md`](SECURITY.md) 私下报告。
+
+## 作者
+
+**gaozelov** — [GitHub](https://github.com/gaoyzelov)
+
+问题与建议：[GitHub Issues](https://github.com/gaoyzelov/desk-pet/issues)
+
+## 致谢
+
+- Gum Bot：GrafxKid
+- Mimic：LuizMelo
+- Last Tick 黑猫：Last tick
+- 字体：atelierAnchor / Smiley Sans
+- Rust 生态：`winit`、`wgpu`、`cosmic-text`、`rodio`、`tray-icon`、`muda`
+
+## 许可证
+
+代码：[Apache-2.0](LICENSE)。第三方素材许可见
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 和 [`assets/CREDITS.md`](assets/CREDITS.md)。
+
+## Roadmap
+
+- 安装包与代码签名
+- 按 DPI 缩放气泡/粒子
+- 全屏应用自动隐藏、全局热键
+- 更多互动与可选皮肤
+
+变更记录见 [`CHANGELOG.md`](CHANGELOG.md)。

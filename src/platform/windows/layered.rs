@@ -124,7 +124,7 @@ impl DibSection {
         }
 
         let old_object = unsafe { SelectObject(mem_dc, HGDIOBJ(bitmap.0)) };
-        if old_object.0.is_null() {
+        if old_object.is_invalid() {
             unsafe {
                 let _ = DeleteObject(HGDIOBJ(bitmap.0));
                 let _ = DeleteDC(mem_dc);

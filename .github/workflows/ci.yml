@@ -3,10 +3,19 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   windows:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -22,19 +31,19 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Clippy (CPU)
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --all-targets --locked -- -D warnings
 
       - name: Test (CPU)
-        run: cargo test
+        run: cargo test --locked
 
       - name: Build release (CPU)
-        run: cargo build --release
+        run: cargo build --release --locked
 
       - name: Clippy (GPU)
-        run: cargo clippy --all-targets --features gpu -- -D warnings
+        run: cargo clippy --all-targets --locked --features gpu -- -D warnings
 
       - name: Test (GPU)
-        run: cargo test --features gpu
+        run: cargo test --locked --features gpu
 
       - name: Build release (GPU)
-        run: cargo build --release --features gpu
+        run: cargo build --release --locked --features gpu

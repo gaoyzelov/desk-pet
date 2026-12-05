@@ -1,12 +1,11 @@
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_OBJECT_0,
-};
+use anyhow::{Context, Result};
+use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
 use windows::Win32::System::Threading::{
     CreateEventW, CreateMutexW, EVENT_MODIFY_STATE, INFINITE, OpenEventW, SetEvent,
-    WaitForSingleObject,
+    WaitForMultipleObjects,
 };
 use windows::core::w;
 
@@ -15,21 +14,26 @@ const RECALL_EVENT: &str = r"Local\desk-pet-recall";
 pub struct SingleInstance {
     mutex: HANDLE,
     recall_event: Option<HANDLE>,
+    stop_event: Option<HANDLE>,
+    listener: Option<JoinHandle<()>>,
 }
 
-pub fn acquire() -> Option<SingleInstance> {
+pub fn acquire() -> Result<Option<SingleInstance>> {
     unsafe {
-        let mutex = CreateMutexW(None, true, w!(r"Local\desk-pet-singleton")).ok()?;
+        let mutex = CreateMutexW(None, true, w!(r"Local\desk-pet-singleton"))
+            .context("create single-instance mutex")?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
             let _ = CloseHandle(mutex);
-            return None;
+            return Ok(None);
         }
 
         let recall_event = CreateEventW(None, false, false, w!(r"Local\desk-pet-recall")).ok();
-        Some(SingleInstance {
+        Ok(Some(SingleInstance {
             mutex,
             recall_event,
-        })
+            stop_event: None,
+            listener: None,
+        }))
     }
 }
 
@@ -50,26 +54,54 @@ pub fn request_recall() {
 }
 
 impl SingleInstance {
-    pub fn spawn_recall_listener(&self, mut callback: impl FnMut() + Send + 'static) {
-        let Some(event) = self.recall_event else {
-            return;
+    /// Start a joinable listener. The stop event lets Drop shut the thread down
+    /// before any of the Win32 handles are closed.
+    pub fn spawn_recall_listener(
+        &mut self,
+        mut callback: impl FnMut() + Send + 'static,
+    ) -> Result<()> {
+        let Some(recall_event) = self.recall_event else {
+            crate::logging::warn("single-instance recall event unavailable");
+            return Ok(());
         };
-        let event = event.0 as usize;
-        thread::spawn(move || unsafe {
-            let event = HANDLE(event as *mut core::ffi::c_void);
+        let stop_event =
+            unsafe { CreateEventW(None, true, false, w!(r"Local\desk-pet-recall-stop")) }
+                .context("create single-instance stop event")?;
+
+        let recall_raw = recall_event.0 as usize;
+        let stop_raw = stop_event.0 as usize;
+        self.stop_event = Some(stop_event);
+        self.listener = Some(thread::spawn(move || {
+            let recall = HANDLE(recall_raw as *mut core::ffi::c_void);
+            let stop = HANDLE(stop_raw as *mut core::ffi::c_void);
+            let handles = [recall, stop];
             loop {
-                if WaitForSingleObject(event, INFINITE) != WAIT_OBJECT_0 {
-                    break;
+                let result = unsafe { WaitForMultipleObjects(&handles, false, INFINITE) };
+                match result.0 {
+                    0 => callback(),
+                    1 => break,
+                    _ => break,
                 }
-                callback();
             }
-        });
+        }));
+        Ok(())
     }
 }
 
 impl Drop for SingleInstance {
     fn drop(&mut self) {
         unsafe {
+            if let Some(stop) = self.stop_event {
+                let _ = SetEvent(stop);
+            }
+        }
+        if let Some(listener) = self.listener.take() {
+            let _ = listener.join();
+        }
+        unsafe {
+            if let Some(stop) = self.stop_event {
+                let _ = CloseHandle(stop);
+            }
             if let Some(event) = self.recall_event {
                 let _ = CloseHandle(event);
             }

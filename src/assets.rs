@@ -13,20 +13,21 @@ pub struct Rect {
 
 pub struct PetSheet {
     pub rgba: RgbaImage,
+    pub columns: u32,
+    pub rows: u32,
     pub cell_width: u32,
     pub cell_height: u32,
     /// Bounding box of the visible sprite, local to every cell.
     pub crop: Rect,
 }
 
-/// Load one of the built-in CC0 pets. The sheets are generated from the
-/// original source files by `tools/prepare_assets.ps1` so the executable can
-/// embed only a compact, uniform grid.
+/// Load one of the built-in pets and verify every animation clip fits its
+/// sheet. Gum Bot/Mimic are CC0; Last Tick is license-restricted.
 pub fn load_pet(kind: PetKind) -> Result<PetSheet> {
-    match kind {
+    let sheet = match kind {
         PetKind::GumBot => {
             const SHEET: &[u8] = include_bytes!("../assets/pets/gumbot/sprites.png");
-            load_sheet(SHEET, "gumbot/sprites", 6, 6, 32, 32)
+            load_sheet(SHEET, "gumbot/sprites", 6, 6, 32, 32)?
         }
         PetKind::Mimic => {
             const SHEET: &[u8] = include_bytes!("../assets/pets/mimic/sprites.png");
@@ -39,13 +40,38 @@ pub fn load_pet(kind: PetKind) -> Result<PetSheet> {
                 width: 96,
                 height: 64,
             };
-            Ok(sheet)
+            sheet
         }
         PetKind::LastTick => {
             const SHEET: &[u8] = include_bytes!("../assets/pets/lasttick64/black.png");
-            load_sheet(SHEET, "lasttick64/black", 14, 72, 64, 64)
+            load_sheet(SHEET, "lasttick64/black", 14, 72, 64, 64)?
+        }
+    };
+    validate_clips(kind, &sheet)?;
+    if sheet.crop.x + sheet.crop.width > sheet.cell_width
+        || sheet.crop.y + sheet.crop.height > sheet.cell_height
+    {
+        bail!("pet spritesheet crop exceeds its cell");
+    }
+    Ok(sheet)
+}
+
+fn validate_clips(kind: PetKind, sheet: &PetSheet) -> Result<()> {
+    for (name, clip) in kind.animations().clips() {
+        if clip.frames == 0 {
+            bail!("{kind:?} clip {name} has zero frames");
+        }
+        if clip.row >= sheet.rows || clip.frames > sheet.columns {
+            bail!(
+                "{kind:?} clip {name} is outside the sheet: row {} frames {} / sheet {}x{}",
+                clip.row,
+                clip.frames,
+                sheet.columns,
+                sheet.rows
+            );
         }
     }
+    Ok(())
 }
 
 fn load_sheet(
@@ -81,6 +107,8 @@ fn load_sheet(
 
     Ok(PetSheet {
         rgba,
+        columns,
+        rows,
         cell_width,
         cell_height,
         crop,
@@ -139,6 +167,25 @@ fn visible_bounds(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_clip_frame_renders() {
+        use std::rc::Rc;
+
+        for kind in [PetKind::GumBot, PetKind::Mimic, PetKind::LastTick] {
+            let sheet = Rc::new(load_pet(kind).unwrap());
+            let renderer = crate::render::CpuRenderer::new(64, 64, Rc::clone(&sheet)).unwrap();
+            for (name, clip) in kind.animations().clips() {
+                for frame in 0..clip.frames {
+                    renderer
+                        .render_frame(frame, clip.row)
+                        .unwrap_or_else(|err| {
+                            panic!("{kind:?} {name} frame {frame} failed: {err:#}")
+                        });
+                }
+            }
+        }
+    }
 
     #[test]
     fn pet_sheets_load_with_body_sized_crops() {

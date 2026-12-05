@@ -7,7 +7,7 @@ fn main() {
         let path = std::path::Path::new(sheet);
         if !path.exists() {
             panic!(
-                "missing {sheet}: run tools/prepare_assets.ps1 to regenerate the CC0 pet sheets before building"
+                "missing {sheet}: restore the asset from the repository, or run tools/prepare_assets.ps1 for the Gum Bot/Mimic sheets"
             );
         }
         println!("cargo:rerun-if-changed={sheet}");
@@ -21,6 +21,8 @@ fn main() {
         resource.set_icon("assets/icon.ico");
         resource.set("ProductName", "desk-pet");
         resource.set("FileDescription", "desk-pet");
+        resource.set("LegalCopyright", "Copyright (c) 2026 gaozelov");
+        resource.set("OriginalFilename", "desk-pet.exe");
         if let Err(err) = resource.compile() {
             panic!("failed to compile Windows resources: {err}");
         }
