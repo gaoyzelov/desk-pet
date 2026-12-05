@@ -1203,7 +1203,7 @@ fn bubble_alpha_hit(
 #[cfg(windows)]
 fn show_about_box() {
     let message = format!(
-        "desk-pet {}\n\n一台成精的小电视，或一只宝箱怪。\n可以随时在托盘菜单里换角色。\n\n角色素材：Gum Bot（GrafxKid） / Mimic（LuizMelo），均为 CC0\n字体：Smiley Sans / 得意黑（SIL OFL 1.1）\n音效：每个角色独立程序化合成\n\n右键或托盘菜单可以调整我。",
+        "desk-pet {}\n\n一台成精的小电视、一只宝箱怪，或一只倒着走的黑猫。\n可以随时在托盘菜单里换角色。\n\n角色素材：Gum Bot（GrafxKid）/ Mimic（LuizMelo）为 CC0；Last Tick 黑猫版权归原作者\n字体：Smiley Sans / 得意黑（SIL OFL 1.1）\n音效：每个角色独立程序化合成\n\n右键或托盘菜单可以调整我。",
         env!("CARGO_PKG_VERSION")
     );
     let text: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();

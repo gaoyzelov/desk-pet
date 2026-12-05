@@ -5,7 +5,7 @@
 ## 功能
 
 - 透明、置顶、无任务栏图标的桌面宠物窗口（分层窗口 + `UpdateLayeredWindow`）
-- 两种可切换的宠物：小电视 Gum Bot、宝箱怪 Mimic；每个角色有独立台词和音色
+- 三种可切换的宠物：小电视 Gum Bot、宝箱怪 Mimic、黑猫 Last Tick；每个角色有独立台词和音色
 - 待机、走路、睡觉、拖拽、甩飞、落地、反应等行为
 - 连续戳到第 4 下（或偶尔自己摆烂）会**碰瓷装死**，过几秒自己爬起来
 - 用户长时间不理它（默认 3 分钟）会自己午睡；点击/光标靠近会醒来，醒后有冷却
@@ -65,7 +65,7 @@ last_x = 1234
 last_y = 1716
 ```
 
-- `pet`：`gum_bot` 或 `mimic`，当前宠物角色
+- `pet`：`gum_bot`、`mimic` 或 `last_tick`，当前宠物角色
 - `quiet`：闭嘴模式，只关气泡
 - `sound`：音效开关
 - `volume`：0/1/2，对应低/中/高三档音量
@@ -106,7 +106,7 @@ assets/         Gum Bot / Mimic 素材、Last tick 历史素材、得意黑字�
 - 宝箱怪 Mimic：LuizMelo《Monsters Creatures Fantasy 2》，CC0 1.0；见 `assets/pets/mimic/LICENSE.txt`
 - 字体：Smiley Sans / 得意黑，SIL OFL 1.1；见 `assets/fonts/OFL-SmileySans.txt`
 - 音效：全部运行时程序化合成，无外部音频素材
-- Last Tick 黑猫：初版角色，原始 PNG 已按要求存档在 `assets/pets/lasttick64/`；当前构建不加载它，作者条款不允许单独再分发素材文件
+- Last Tick 黑猫：初版角色，已恢复为第三只可选宠物；原始 PNG 位于 `assets/pets/lasttick64/`，作者条款不允许单独再分发素材文件
 
 ## 版权与下架声明
 
@@ -116,7 +116,7 @@ assets/         Gum Bot / Mimic 素材、Last tick 历史素材、得意黑字�
 [GitHub Issues](https://github.com/gaoyzelov/desk-pet/issues) 联系，我们会在确认后立即删除相关内容。
 该声明仅提供下架联系渠道，不代表获得作者授权，也不替代素材本身的许可条款。
 
-Last Tick 黑猫素材是按仓库所有者要求保留的初版存档；若原作者或权利人提出异议，将优先删除该目录。
+Last Tick 黑猫素材按仓库所有者要求保留并接入角色选择；若原作者或权利人提出异议，将优先删除该目录及相关代码。
 
 ## 许可证
 

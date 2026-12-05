@@ -598,7 +598,7 @@ mod tests {
 
     #[test]
     fn symbol_lines_are_present_for_each_pet() {
-        for pet in [PetKind::GumBot, PetKind::Mimic] {
+        for pet in [PetKind::GumBot, PetKind::Mimic, PetKind::LastTick] {
             for (kind, symbol) in [
                 (BubbleKind::Poke, "？"),
                 (BubbleKind::Angry, "！"),

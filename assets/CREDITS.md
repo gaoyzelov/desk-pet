@@ -56,12 +56,12 @@ Sheet layout in `sprites.png`:
 - License text: `assets/fonts/OFL-SmileySans.txt`
 - Used for all speech bubbles; the font file is embedded in the executable.
 
-## Last tick — original pet (archived; not loaded by the current build)
+## Last tick — third selectable pet
 
 - Author: **Last tick** — https://last-tick.itch.io/animated-pixel-cats-64x64
 - License terms: commercial and personal projects allowed; editing/recoloring allowed;
   credit optional. Do not redistribute the assets as files, resell them, or use them for AI training.
-- The original PNGs are kept under `assets/pets/lasttick64/` at the repository owner's request.
+- The original PNGs and black variant are used by the third selectable pet.
   See `assets/pets/lasttick64/LICENSE.txt` and the README takedown notice.
 
 ## Pumpkin (previous candidate, unused)

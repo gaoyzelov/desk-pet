@@ -41,6 +41,10 @@ pub fn load_pet(kind: PetKind) -> Result<PetSheet> {
             };
             Ok(sheet)
         }
+        PetKind::LastTick => {
+            const SHEET: &[u8] = include_bytes!("../assets/pets/lasttick64/black.png");
+            load_sheet(SHEET, "lasttick64/black", 14, 72, 64, 64)
+        }
     }
 }
 
@@ -138,7 +142,7 @@ mod tests {
 
     #[test]
     fn pet_sheets_load_with_body_sized_crops() {
-        for kind in [PetKind::GumBot, PetKind::Mimic] {
+        for kind in [PetKind::GumBot, PetKind::Mimic, PetKind::LastTick] {
             let sheet = load_pet(kind).unwrap();
             eprintln!("{kind:?}: crop={:?}", sheet.crop);
             assert!(sheet.crop.width > 0);

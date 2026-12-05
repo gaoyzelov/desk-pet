@@ -10,6 +10,7 @@ pub enum PetKind {
     #[default]
     GumBot,
     Mimic,
+    LastTick,
 }
 
 impl<'de> Deserialize<'de> for PetKind {
@@ -20,6 +21,7 @@ impl<'de> Deserialize<'de> for PetKind {
         let value = String::deserialize(deserializer)?;
         Ok(match value.as_str() {
             "mimic" => Self::Mimic,
+            "last_tick" | "lasttick" | "cat" => Self::LastTick,
             _ => Self::GumBot,
         })
     }
@@ -30,13 +32,15 @@ impl PetKind {
         match self {
             Self::GumBot => "小电视",
             Self::Mimic => "宝箱怪",
+            Self::LastTick => "黑猫",
         }
     }
 
     pub fn next(self) -> Self {
         match self {
             Self::GumBot => Self::Mimic,
-            Self::Mimic => Self::GumBot,
+            Self::Mimic => Self::LastTick,
+            Self::LastTick => Self::GumBot,
         }
     }
 
@@ -47,6 +51,7 @@ impl PetKind {
         match self {
             Self::GumBot => 2.5,
             Self::Mimic => 1.0,
+            Self::LastTick => 1.0,
         }
     }
 
@@ -54,6 +59,7 @@ impl PetKind {
         match self {
             Self::GumBot => GUM_BOT,
             Self::Mimic => MIMIC,
+            Self::LastTick => LAST_TICK,
         }
     }
 }
@@ -118,6 +124,25 @@ const MIMIC: PetAnimations = PetAnimations {
     dead: Clip::new(9, 6, 6.0, false),
 };
 
+// Last Tick cat sheet: 14x72 cells of 64x64. Rows 4/5 are intentionally
+// swapped so the cat moonwalks, preserving the original personality quirk.
+const LAST_TICK: PetAnimations = PetAnimations {
+    idle: Clip::new(19, 5, 7.0, true),
+    walk_left: Clip::new(5, 6, 10.0, true),
+    walk_right: Clip::new(4, 6, 10.0, true),
+    sleep_left: Clip::new(44, 2, 2.0, true),
+    sleep_right: Clip::new(45, 2, 2.0, true),
+    jump_left: Clip::new(63, 5, 10.0, true),
+    jump_right: Clip::new(64, 5, 10.0, true),
+    drag: Clip::new(65, 4, 8.0, true),
+    land: Clip::new(62, 3, 12.0, false),
+    hiss: Clip::new(60, 3, 8.0, false),
+    yawn: Clip::new(43, 7, 8.0, false),
+    meow: Clip::new(14, 3, 6.0, false),
+    scratch: Clip::new(17, 8, 12.0, false),
+    dead: Clip::new(44, 2, 2.0, false),
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,12 +150,13 @@ mod tests {
     #[test]
     fn pet_kinds_cycle() {
         assert_eq!(PetKind::GumBot.next(), PetKind::Mimic);
-        assert_eq!(PetKind::Mimic.next(), PetKind::GumBot);
+        assert_eq!(PetKind::Mimic.next(), PetKind::LastTick);
+        assert_eq!(PetKind::LastTick.next(), PetKind::GumBot);
     }
 
     #[test]
     fn every_profile_has_a_usable_idle_clip() {
-        for kind in [PetKind::GumBot, PetKind::Mimic] {
+        for kind in [PetKind::GumBot, PetKind::Mimic, PetKind::LastTick] {
             let animations = kind.animations();
             assert!(animations.idle.frames > 0);
             assert!(animations.dead.frames > 0);
