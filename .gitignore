@@ -1,0 +1,5 @@
+/target
+.idea/
+
+# Last Tick assets may not be redistributed as files; keep them local only.
+/assets/pets/lasttick64/

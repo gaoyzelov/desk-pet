@@ -1,0 +1,339 @@
+use anyhow::{Context, Result, anyhow};
+use muda::ContextMenu as _;
+use tray_icon::menu::{CheckMenuItem, Menu, MenuId, MenuItem, PredefinedMenuItem};
+use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+
+use crate::assets::PetSheet;
+
+#[derive(Copy, Clone, Debug)]
+pub struct TrayState {
+    pub visible: bool,
+    pub scale: u32,
+    pub sound: bool,
+    pub volume: u8,
+    pub quiet: bool,
+    pub always_on_top: bool,
+    pub autostart: bool,
+    pub status: &'static str,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum TrayAction {
+    ToggleVisible,
+    CycleSize,
+    ToggleSound,
+    CycleVolume,
+    ToggleQuiet,
+    ToggleAlwaysOnTop,
+    ToggleAutostart,
+    Recall,
+    ResetOnboarding,
+    About,
+    Quit,
+}
+
+struct TrayIds {
+    visible_tray: MenuId,
+    size_tray: MenuId,
+    sound_tray: MenuId,
+    volume_tray: MenuId,
+    quiet_tray: MenuId,
+    top_tray: MenuId,
+    autostart_tray: MenuId,
+    recall_tray: MenuId,
+    reset_tray: MenuId,
+    about_tray: MenuId,
+    quit_tray: MenuId,
+    visible_ctx: MenuId,
+    size_ctx: MenuId,
+    sound_ctx: MenuId,
+    volume_ctx: MenuId,
+    quiet_ctx: MenuId,
+    top_ctx: MenuId,
+    autostart_ctx: MenuId,
+    recall_ctx: MenuId,
+    reset_ctx: MenuId,
+    about_ctx: MenuId,
+    quit_ctx: MenuId,
+}
+
+pub struct Tray {
+    icon: TrayIcon,
+    tray_visible: CheckMenuItem,
+    tray_size: MenuItem,
+    tray_sound: CheckMenuItem,
+    tray_volume: MenuItem,
+    tray_quiet: CheckMenuItem,
+    tray_top: CheckMenuItem,
+    tray_autostart: CheckMenuItem,
+    ctx_visible: MenuItem,
+    ctx_size: MenuItem,
+    ctx_sound: CheckMenuItem,
+    ctx_volume: MenuItem,
+    ctx_quiet: CheckMenuItem,
+    ctx_top: CheckMenuItem,
+    ctx_autostart: CheckMenuItem,
+    context: Menu,
+    ids: TrayIds,
+}
+
+impl Tray {
+    pub fn new(icon: Icon, state: TrayState) -> Result<Self> {
+        let tray_menu = Menu::new();
+        let tray_visible = CheckMenuItem::new("显示宠物", true, state.visible, None);
+        let tray_size = MenuItem::new(size_label(state.scale), true, None);
+        let tray_sound = CheckMenuItem::new("音效", true, state.sound, None);
+        let tray_volume = MenuItem::new(volume_label(state.volume), true, None);
+        let tray_quiet = CheckMenuItem::new("闭嘴模式", true, state.quiet, None);
+        let tray_top = CheckMenuItem::new("窗口置顶", true, state.always_on_top, None);
+        let tray_autostart = CheckMenuItem::new("开机自启", true, state.autostart, None);
+        let recall_tray = MenuItem::new("召回宠物", true, None);
+        let reset_tray = MenuItem::new("重置首次提示", true, None);
+        let about_tray = MenuItem::new("关于 desk-pet", true, None);
+        let quit_tray = MenuItem::new("退出", true, None);
+        let separator = PredefinedMenuItem::separator();
+        let separator2 = PredefinedMenuItem::separator();
+        tray_menu
+            .append(&tray_visible)
+            .context("tray visible item")?;
+        tray_menu.append(&tray_size).context("tray size item")?;
+        tray_menu.append(&tray_sound).context("tray sound item")?;
+        tray_menu.append(&tray_volume).context("tray volume item")?;
+        tray_menu.append(&tray_quiet).context("tray quiet item")?;
+        tray_menu.append(&tray_top).context("tray top item")?;
+        tray_menu
+            .append(&tray_autostart)
+            .context("tray autostart item")?;
+        tray_menu.append(&separator).context("tray separator")?;
+        tray_menu.append(&recall_tray).context("tray recall item")?;
+        tray_menu.append(&reset_tray).context("tray reset item")?;
+        tray_menu.append(&about_tray).context("tray about item")?;
+        tray_menu.append(&separator2).context("tray separator 2")?;
+        tray_menu.append(&quit_tray).context("tray quit item")?;
+
+        let context = Menu::new();
+        let ctx_visible = MenuItem::new(
+            if state.visible {
+                "隐藏宠物"
+            } else {
+                "显示宠物"
+            },
+            true,
+            None,
+        );
+        let ctx_size = MenuItem::new(size_label(state.scale), true, None);
+        let ctx_sound = CheckMenuItem::new("音效", true, state.sound, None);
+        let ctx_volume = MenuItem::new(volume_label(state.volume), true, None);
+        let ctx_quiet = CheckMenuItem::new("闭嘴模式", true, state.quiet, None);
+        let ctx_top = CheckMenuItem::new("窗口置顶", true, state.always_on_top, None);
+        let ctx_autostart = CheckMenuItem::new("开机自启", true, state.autostart, None);
+        let recall_ctx = MenuItem::new("召回宠物", true, None);
+        let reset_ctx = MenuItem::new("重置首次提示", true, None);
+        let about_ctx = MenuItem::new("关于 desk-pet", true, None);
+        let quit_ctx = MenuItem::new("退出", true, None);
+        let ctx_separator = PredefinedMenuItem::separator();
+        let ctx_separator2 = PredefinedMenuItem::separator();
+        context
+            .append(&ctx_visible)
+            .context("context visible item")?;
+        context.append(&ctx_size).context("context size item")?;
+        context.append(&ctx_sound).context("context sound item")?;
+        context.append(&ctx_volume).context("context volume item")?;
+        context.append(&ctx_quiet).context("context quiet item")?;
+        context.append(&ctx_top).context("context top item")?;
+        context
+            .append(&ctx_autostart)
+            .context("context autostart item")?;
+        context
+            .append(&ctx_separator)
+            .context("context separator")?;
+        context.append(&recall_ctx).context("context recall item")?;
+        context.append(&reset_ctx).context("context reset item")?;
+        context.append(&about_ctx).context("context about item")?;
+        context
+            .append(&ctx_separator2)
+            .context("context separator 2")?;
+        context.append(&quit_ctx).context("context quit item")?;
+
+        let ids = TrayIds {
+            visible_tray: tray_visible.id().clone(),
+            size_tray: tray_size.id().clone(),
+            sound_tray: tray_sound.id().clone(),
+            volume_tray: tray_volume.id().clone(),
+            quiet_tray: tray_quiet.id().clone(),
+            top_tray: tray_top.id().clone(),
+            autostart_tray: tray_autostart.id().clone(),
+            recall_tray: recall_tray.id().clone(),
+            reset_tray: reset_tray.id().clone(),
+            about_tray: about_tray.id().clone(),
+            quit_tray: quit_tray.id().clone(),
+            visible_ctx: ctx_visible.id().clone(),
+            size_ctx: ctx_size.id().clone(),
+            sound_ctx: ctx_sound.id().clone(),
+            volume_ctx: ctx_volume.id().clone(),
+            quiet_ctx: ctx_quiet.id().clone(),
+            top_ctx: ctx_top.id().clone(),
+            autostart_ctx: ctx_autostart.id().clone(),
+            recall_ctx: recall_ctx.id().clone(),
+            reset_ctx: reset_ctx.id().clone(),
+            about_ctx: about_ctx.id().clone(),
+            quit_ctx: quit_ctx.id().clone(),
+        };
+
+        let icon = TrayIconBuilder::new()
+            .with_menu(Box::new(tray_menu))
+            .with_icon(icon)
+            .with_tooltip(tooltip_text(state.status))
+            .with_menu_on_left_click(true)
+            .with_menu_on_right_click(true)
+            .build()
+            .context("create tray icon")?;
+
+        Ok(Self {
+            icon,
+            tray_visible,
+            tray_size,
+            tray_sound,
+            tray_volume,
+            tray_quiet,
+            tray_top,
+            tray_autostart,
+            ctx_visible,
+            ctx_size,
+            ctx_sound,
+            ctx_volume,
+            ctx_quiet,
+            ctx_top,
+            ctx_autostart,
+            context,
+            ids,
+        })
+    }
+
+    pub fn action_for(&self, id: &MenuId) -> Option<TrayAction> {
+        if id == &self.ids.visible_tray || id == &self.ids.visible_ctx {
+            Some(TrayAction::ToggleVisible)
+        } else if id == &self.ids.size_tray || id == &self.ids.size_ctx {
+            Some(TrayAction::CycleSize)
+        } else if id == &self.ids.sound_tray || id == &self.ids.sound_ctx {
+            Some(TrayAction::ToggleSound)
+        } else if id == &self.ids.volume_tray || id == &self.ids.volume_ctx {
+            Some(TrayAction::CycleVolume)
+        } else if id == &self.ids.quiet_tray || id == &self.ids.quiet_ctx {
+            Some(TrayAction::ToggleQuiet)
+        } else if id == &self.ids.top_tray || id == &self.ids.top_ctx {
+            Some(TrayAction::ToggleAlwaysOnTop)
+        } else if id == &self.ids.autostart_tray || id == &self.ids.autostart_ctx {
+            Some(TrayAction::ToggleAutostart)
+        } else if id == &self.ids.recall_tray || id == &self.ids.recall_ctx {
+            Some(TrayAction::Recall)
+        } else if id == &self.ids.reset_tray || id == &self.ids.reset_ctx {
+            Some(TrayAction::ResetOnboarding)
+        } else if id == &self.ids.about_tray || id == &self.ids.about_ctx {
+            Some(TrayAction::About)
+        } else if id == &self.ids.quit_tray || id == &self.ids.quit_ctx {
+            Some(TrayAction::Quit)
+        } else {
+            None
+        }
+    }
+
+    pub fn set_state(&self, state: TrayState) {
+        self.tray_visible.set_checked(state.visible);
+        self.ctx_visible.set_text(if state.visible {
+            "隐藏宠物"
+        } else {
+            "显示宠物"
+        });
+        self.tray_size.set_text(size_label(state.scale));
+        self.ctx_size.set_text(size_label(state.scale));
+        self.tray_sound.set_checked(state.sound);
+        self.ctx_sound.set_checked(state.sound);
+        self.tray_volume.set_text(volume_label(state.volume));
+        self.ctx_volume.set_text(volume_label(state.volume));
+        self.tray_quiet.set_checked(state.quiet);
+        self.ctx_quiet.set_checked(state.quiet);
+        self.tray_top.set_checked(state.always_on_top);
+        self.ctx_top.set_checked(state.always_on_top);
+        self.tray_autostart.set_checked(state.autostart);
+        self.ctx_autostart.set_checked(state.autostart);
+        self.set_status(state.status);
+    }
+
+    pub fn set_status(&self, status: &str) {
+        if let Err(err) = self.icon.set_tooltip(Some(tooltip_text(status))) {
+            crate::logging::warn(&format!("failed to update tray tooltip: {err}"));
+        }
+    }
+
+    pub fn show_context_menu(&self, hwnd: isize) {
+        unsafe {
+            let _ = self.context.show_context_menu_for_hwnd(hwnd, None);
+        }
+    }
+}
+
+fn tooltip_text(status: &str) -> String {
+    format!("desk-pet · {status}")
+}
+
+fn size_label(scale: u32) -> &'static str {
+    match scale {
+        3 => "尺寸：小",
+        5 => "尺寸：大",
+        _ => "尺寸：中",
+    }
+}
+
+fn volume_label(volume: u8) -> &'static str {
+    match volume {
+        0 => "音量：低",
+        2 => "音量：高",
+        _ => "音量：中",
+    }
+}
+
+pub fn icon_from_sheet(sheet: &PetSheet) -> Result<Icon> {
+    const SIZE: u32 = 32;
+    const INNER: u32 = SIZE - 4;
+
+    let sx = sheet.crop.x;
+    let sy = sheet.crop.y + 19 * sheet.cell_height;
+    let frame = image::imageops::crop_imm(&sheet.rgba, sx, sy, sheet.crop.width, sheet.crop.height)
+        .to_image();
+    let cat = image::imageops::resize(&frame, INNER, INNER, image::imageops::FilterType::Nearest);
+
+    let mut rgba = vec![0u8; (SIZE * SIZE * 4) as usize];
+    let center = SIZE as f32 * 0.5;
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let dx = x as f32 + 0.5 - center;
+            let dy = y as f32 + 0.5 - center;
+            if dx * dx + dy * dy <= (SIZE as f32 * 0.47).powi(2) {
+                let i = ((y * SIZE + x) * 4) as usize;
+                rgba[i..i + 4].copy_from_slice(&[255, 238, 140, 255]);
+            }
+        }
+    }
+
+    for y in 0..INNER {
+        for x in 0..INNER {
+            let src = cat.get_pixel(x, y);
+            let alpha = src[3] as u32;
+            if alpha == 0 {
+                continue;
+            }
+            let dst_x = x + 2;
+            let dst_y = y + 2;
+            let i = ((dst_y * SIZE + dst_x) * 4) as usize;
+            let inv = 255 - alpha;
+            for channel in 0..3 {
+                rgba[i + channel] =
+                    ((src[channel] as u32 * alpha + rgba[i + channel] as u32 * inv) / 255) as u8;
+            }
+            rgba[i + 3] = (alpha + rgba[i + 3] as u32 * inv / 255) as u8;
+        }
+    }
+
+    Icon::from_rgba(rgba, SIZE, SIZE).map_err(|err| anyhow!("invalid tray icon: {err:?}"))
+}

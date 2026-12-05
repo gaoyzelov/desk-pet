@@ -1,0 +1,48 @@
+[package]
+name = "desk-pet"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[features]
+gpu = ["dep:bytemuck", "dep:pollster", "dep:wgpu"]
+
+[dependencies]
+anyhow = "1"
+bytemuck = { version = "1", features = ["derive"], optional = true }
+cosmic-text = "0.19"
+directories = "6"
+fastrand = "2.5.0"
+image = { version = "0.25.10", default-features = false, features = ["png", "webp"] }
+muda = "0.22"
+pollster = { version = "0.4", optional = true }
+raw-window-handle = "0.6"
+rodio = "0.23"
+serde = { version = "1", features = ["derive"] }
+toml = "0.9"
+tray-icon = "0.28"
+wgpu = { version = "31.0.1", optional = true }
+winit = "0.30.13"
+winreg = "0.56.0"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101.0", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+opt-level = 3
+panic = "abort"
+strip = "symbols"
+
+[build-dependencies]
+winresource = "0.1.34"

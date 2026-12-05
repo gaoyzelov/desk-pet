@@ -1,0 +1,8 @@
+{
+  "id": "pumpkin",
+  "displayName": "Pumpkin",
+  "description": "A chunky orange cat who waves hi, bounces when excited and dramatically keels over on errors.",
+  "spritesheetPath": "spritesheet.webp",
+  "kind": "animal",
+  "doja": {"license": "CC0-1.0", "author": "shuaa (megupets.com)", "sourceUrl": "https://opengameart.org/node/28130", "attribution": "Orange Fat Cat by megupets (sprites by shuaa), CC0, via OpenGameArt.", "pixelated": false}
+}
