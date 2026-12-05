@@ -441,8 +441,8 @@ fn tray_icon_rgba(sheet: &PetSheet, row: u32, kind: PetKind) -> Result<Vec<u8>> 
     // per-frame crop so the chest is readable at 16-32px in the tray.
     let crop = if kind == PetKind::Mimic {
         crate::assets::Rect {
-            x: 52,
-            y: 48,
+            x: 28,
+            y: 14,
             width: 48,
             height: 40,
         }

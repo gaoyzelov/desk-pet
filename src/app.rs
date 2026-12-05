@@ -135,6 +135,9 @@ impl Default for App {
             particles: Particles::new(),
             canvas: Vec::new(),
             sheet: None,
+            sheets: std::collections::HashMap::new(),
+            bubbles: std::collections::HashMap::new(),
+            bubble_scale: 1.0,
             pet_kind: PetKind::GumBot,
             last_zzz: Instant::now(),
             last_particles_active: false,
@@ -261,8 +264,9 @@ impl App {
                 .max(1.0) as u32,
         );
 
-        let bubble_bank =
-            BubbleBank::render(pet_kind, ui_scale).context("render speech bubbles")?;
+        let bubble_bank = std::rc::Rc::new(
+            BubbleBank::render(pet_kind, ui_scale).context("render speech bubbles")?,
+        );
         let window_width = sprite_size.0.max(bubble_bank.max_width + 24);
         let window_height = sprite_size.1 + bubble_bank.max_height + 10;
         let window_size = (window_width, window_height);
@@ -365,11 +369,15 @@ impl App {
         self.layered = Some(layered);
         self.renderer = Some(renderer);
         self.pet = Some(pet);
-        self.bubble_bank = Some(bubble_bank);
+        self.bubble_bank = Some(std::rc::Rc::clone(&bubble_bank));
         self.active_bubble = None;
         self.bubble_until = None;
         self.audio = audio;
         self.canvas = canvas;
+        self.sheets.insert(pet_kind, std::rc::Rc::clone(&sheet));
+        self.bubbles
+            .insert(pet_kind, std::rc::Rc::clone(&bubble_bank));
+        self.bubble_scale = ui_scale;
         self.sheet = Some(sheet);
         self.pet_kind = pet_kind;
         self.sprite_size = sprite_size;
@@ -952,35 +960,30 @@ impl App {
         }
         let scale = scale.clamp(1, 10);
         let ui_scale = ui_scale(scale);
+        if (self.bubble_scale - ui_scale).abs() > 0.001 {
+            self.bubbles.clear();
+            self.bubble_scale = ui_scale;
+        }
         let same_kind = kind == self.pet_kind;
-        let sheet = if same_kind {
-            self.sheet
-                .as_ref()
-                .map(std::rc::Rc::clone)
-                .ok_or_else(|| anyhow::anyhow!("pet spritesheet is not ready"))?
+        let sheet = if let Some(sheet) = self.sheets.get(&kind) {
+            std::rc::Rc::clone(sheet)
         } else {
-            std::rc::Rc::new(assets::load_pet(kind)?)
+            let sheet = std::rc::Rc::new(assets::load_pet(kind)?);
+            self.sheets.insert(kind, std::rc::Rc::clone(&sheet));
+            sheet
         };
-        let bank_is_current = same_kind
-            && self
-                .bubble_bank
-                .as_ref()
-                .is_some_and(|bank| (bank.font_scale - ui_scale).abs() < 0.001);
-        let new_bank = if bank_is_current {
-            None
+        let new_bank = if let Some(bank) = self.bubbles.get(&kind)
+            && (bank.font_scale - ui_scale).abs() < 0.001
+        {
+            std::rc::Rc::clone(bank)
         } else {
-            Some(BubbleBank::render(kind, ui_scale).context("render speech bubbles")?)
+            let bank = std::rc::Rc::new(
+                BubbleBank::render(kind, ui_scale).context("render speech bubbles")?,
+            );
+            self.bubbles.insert(kind, std::rc::Rc::clone(&bank));
+            bank
         };
-        let (bank_width, bank_height) = match new_bank.as_ref() {
-            Some(bank) => (bank.max_width, bank.max_height),
-            None => {
-                let bank = self
-                    .bubble_bank
-                    .as_ref()
-                    .ok_or_else(|| anyhow::anyhow!("bubble bank is not ready"))?;
-                (bank.max_width, bank.max_height)
-            }
-        };
+        let (bank_width, bank_height) = (new_bank.max_width, new_bank.max_height);
 
         let render_factor = kind.render_factor();
         let sprite_size = (
@@ -1012,9 +1015,7 @@ impl App {
 
         self.renderer = Some(renderer);
         self.sheet = Some(std::rc::Rc::clone(&sheet));
-        if let Some(bank) = new_bank {
-            self.bubble_bank = Some(bank);
-        }
+        self.bubble_bank = Some(std::rc::Rc::clone(&new_bank));
         self.sprite_size = sprite_size;
         self.sprite_offset = sprite_offset;
         self.window_size = window_size;

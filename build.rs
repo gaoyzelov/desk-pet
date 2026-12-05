@@ -2,7 +2,7 @@ fn main() {
     for sheet in [
         "assets/pets/gumbot/sprites.png",
         "assets/pets/mimic/sprites.png",
-        "assets/pets/lasttick64/black.png",
+        "assets/pets/lasttick64/sprites.png",
     ] {
         let path = std::path::Path::new(sheet);
         if !path.exists() {

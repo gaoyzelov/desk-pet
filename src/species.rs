@@ -4,7 +4,7 @@ use crate::anim::Clip;
 
 /// The selectable desktop pets. Gum Bot and Mimic use CC0 source art; the
 /// original Last Tick cat is license-restricted (see assets/CREDITS.md).
-#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PetKind {
     #[default]
@@ -137,23 +137,24 @@ const MIMIC: PetAnimations = PetAnimations {
     dead: Clip::new(9, 6, 6.0, false),
 };
 
-// Last Tick cat sheet: 14x72 cells of 64x64. Rows 4/5 are intentionally
-// swapped so the cat moonwalks, preserving the original personality quirk.
+// Last Tick compact sheet: 14x13 cells of 64x64. Original rows are remapped:
+// [4, 5, 14, 17, 19, 43, 44, 45, 60, 62, 63, 64, 65].
+// The swapped 4/5 order is intentional: the cat moonwalks.
 const LAST_TICK: PetAnimations = PetAnimations {
-    idle: Clip::new(19, 5, 7.0, true),
-    walk_left: Clip::new(5, 6, 10.0, true),
-    walk_right: Clip::new(4, 6, 10.0, true),
-    sleep_left: Clip::new(44, 2, 2.0, true),
-    sleep_right: Clip::new(45, 2, 2.0, true),
-    jump_left: Clip::new(63, 5, 10.0, true),
-    jump_right: Clip::new(64, 5, 10.0, true),
-    drag: Clip::new(65, 4, 8.0, true),
-    land: Clip::new(62, 3, 12.0, false),
-    hiss: Clip::new(60, 3, 8.0, false),
-    yawn: Clip::new(43, 7, 8.0, false),
-    meow: Clip::new(14, 3, 6.0, false),
-    scratch: Clip::new(17, 8, 12.0, false),
-    dead: Clip::new(44, 2, 2.0, false),
+    idle: Clip::new(4, 5, 7.0, true),
+    walk_left: Clip::new(1, 6, 10.0, true),
+    walk_right: Clip::new(0, 6, 10.0, true),
+    sleep_left: Clip::new(6, 2, 2.0, true),
+    sleep_right: Clip::new(7, 2, 2.0, true),
+    jump_left: Clip::new(10, 5, 10.0, true),
+    jump_right: Clip::new(11, 5, 10.0, true),
+    drag: Clip::new(12, 4, 8.0, true),
+    land: Clip::new(9, 3, 12.0, false),
+    hiss: Clip::new(8, 3, 8.0, false),
+    yawn: Clip::new(5, 7, 8.0, false),
+    meow: Clip::new(2, 3, 6.0, false),
+    scratch: Clip::new(3, 8, 12.0, false),
+    dead: Clip::new(6, 2, 2.0, false),
 };
 
 #[cfg(test)]

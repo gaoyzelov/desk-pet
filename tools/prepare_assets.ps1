@@ -59,7 +59,7 @@ $gumSheet.Dispose()
 $gum.Dispose()
 
 # Mimic: each source file is a horizontal strip of 146x146 frames.
-# Scale to 73x73 and pack 10 animation rows plus 4 mirrored rows.
+# Crop the character viewport (96x64) and pack 10 animation rows plus 4 mirrored rows.
 $mimicSource = Join-Path $Root 'assets/pets/mimic/source'
 $mimicOut = Join-Path $Root 'assets/pets/mimic/sprites.png'
 $animations = @(
@@ -75,10 +75,13 @@ $animations = @(
     @('death', 6)
 )
 $sourceCell = 146
-$targetSize = 146
+$sourceCropX = 24
+$sourceCropY = 34
+$sourceCropW = 96
+$sourceCropH = 64
 $columns = 14
 $rows = 14
-$mimicPair = New-Canvas ($columns * $targetSize) ($rows * $targetSize)
+$mimicPair = New-Canvas ($columns * $sourceCropW) ($rows * $sourceCropH)
 $mimicSheet = $mimicPair[0]
 $mimicGraphics = $mimicPair[1]
 
@@ -87,8 +90,8 @@ for ($row = 0; $row -lt $animations.Count; $row++) {
     $count = $animations[$row][1]
     $strip = [System.Drawing.Bitmap]::FromFile((Join-Path $mimicSource "$name.png"))
     for ($col = 0; $col -lt $count; $col++) {
-        $src = [System.Drawing.Rectangle]::new($col * $sourceCell, 0, $sourceCell, $sourceCell)
-        $dst = [System.Drawing.Rectangle]::new($col * $targetSize, $row * $targetSize, $targetSize, $targetSize)
+        $src = [System.Drawing.Rectangle]::new($col * $sourceCell + $sourceCropX, $sourceCropY, $sourceCropW, $sourceCropH)
+        $dst = [System.Drawing.Rectangle]::new($col * $sourceCropW, $row * $sourceCropH, $sourceCropW, $sourceCropH)
         $mimicGraphics.DrawImage($strip, $dst, $src, [System.Drawing.GraphicsUnit]::Pixel)
     }
     $strip.Dispose()
@@ -100,13 +103,37 @@ for ($i = 0; $i -lt $mirrorRows.Count; $i++) {
     $sourceRow = $mirrorRows[$i]
     $destRow = 10 + $i
     for ($col = 0; $col -lt $columns; $col++) {
-        $rect = [System.Drawing.Rectangle]::new($col * $targetSize, $sourceRow * $targetSize, $targetSize, $targetSize)
+        $rect = [System.Drawing.Rectangle]::new($col * $sourceCropW, $sourceRow * $sourceCropH, $sourceCropW, $sourceCropH)
         $tile = $mimicSheet.Clone($rect, $mimicSheet.PixelFormat)
         $tile.RotateFlip([System.Drawing.RotateFlipType]::RotateNoneFlipX)
-        $mimicGraphics.DrawImageUnscaled($tile, $col * $targetSize, $destRow * $targetSize)
+        $mimicGraphics.DrawImageUnscaled($tile, $col * $sourceCropW, $destRow * $sourceCropH)
         $tile.Dispose()
     }
 }
 $mimicGraphics.Dispose()
 $mimicSheet.Save($mimicOut, [System.Drawing.Imaging.ImageFormat]::Png)
 $mimicSheet.Dispose()
+
+
+# Last Tick: keep only the rows referenced by the animation profile.
+$catSource = Join-Path $Root 'assets/pets/lasttick64/black.png'
+$catOut = Join-Path $Root 'assets/pets/lasttick64/sprites.png'
+$catRows = @(4, 5, 14, 17, 19, 43, 44, 45, 60, 62, 63, 64, 65)
+$catColumns = 14
+$catCell = 64
+$cat = [System.Drawing.Bitmap]::FromFile($catSource)
+$catPair = New-Canvas ($catColumns * $catCell) ($catRows.Count * $catCell)
+$catSheet = $catPair[0]
+$catGraphics = $catPair[1]
+for ($i = 0; $i -lt $catRows.Count; $i++) {
+    $sourceRow = $catRows[$i]
+    for ($col = 0; $col -lt $catColumns; $col++) {
+        $src = [System.Drawing.Rectangle]::new($col * $catCell, $sourceRow * $catCell, $catCell, $catCell)
+        $dst = [System.Drawing.Rectangle]::new($col * $catCell, $i * $catCell, $catCell, $catCell)
+        $catGraphics.DrawImage($cat, $dst, $src, [System.Drawing.GraphicsUnit]::Pixel)
+    }
+}
+$catGraphics.Dispose()
+$catSheet.Save($catOut, [System.Drawing.Imaging.ImageFormat]::Png)
+$catSheet.Dispose()
+$cat.Dispose()

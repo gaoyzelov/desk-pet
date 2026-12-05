@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.2] - 2026-12-05
+
+### Changed
+
+- Mimic sheet is cropped to the 96x64 character viewport (decoded memory ~15.9 MiB -> ~4.6 MiB).
+- Last Tick sheet keeps only the 13 used rows (decoded memory ~15.8 MiB -> ~2.8 MiB).
+- Decoded sheets and bubble banks are cached per pet; switching back reuses them.
+- Version bumped to 0.1.2.
+
 ## [0.1.1] - 2026-12-05
 
 ### Added

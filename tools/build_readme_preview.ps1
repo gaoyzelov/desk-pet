@@ -43,9 +43,9 @@ $cardY = 250
 $cardSize = 180
 $cardGap = 55
 $cards = @(
-    @{ Name = 'Gum Bot'; Sheet = 'assets/pets/gumbot/sprites.png'; Row = 0; Cell = 32; CropX = 7; CropY = 13; CropW = 18; CropH = 19 },
-    @{ Name = 'Mimic'; Sheet = 'assets/pets/mimic/sprites.png'; Row = 4; Cell = 146; CropX = 52; CropY = 48; CropW = 48; CropH = 40 },
-    @{ Name = 'Last Tick'; Sheet = 'assets/pets/lasttick64/black.png'; Row = 19; Cell = 64; CropX = 10; CropY = 10; CropW = 44; CropH = 44 }
+    @{ Name = 'Gum Bot'; Sheet = 'assets/pets/gumbot/sprites.png'; Row = 0; CellW = 32; CellH = 32; CropX = 7; CropY = 13; CropW = 18; CropH = 19 },
+    @{ Name = 'Mimic'; Sheet = 'assets/pets/mimic/sprites.png'; Row = 4; CellW = 96; CellH = 64; CropX = 28; CropY = 14; CropW = 48; CropH = 40 },
+    @{ Name = 'Last Tick'; Sheet = 'assets/pets/lasttick64/sprites.png'; Row = 4; CellW = 64; CellH = 64; CropX = 10; CropY = 10; CropW = 44; CropH = 44 }
 )
 
 $index = 0
@@ -55,10 +55,11 @@ foreach ($card in $cards) {
     $g.DrawEllipse($darkPen, $x, $cardY, $cardSize, $cardSize)
 
     $sheet = [System.Drawing.Bitmap]::FromFile((Join-Path $Root $card.Sheet))
-    $cell = [int]$card.Cell
+    $cellW = [int]$card.CellW
+    $cellH = [int]$card.CellH
     $src = [System.Drawing.Rectangle]::new(
         [int]$card.CropX,
-        [int]$card.Row * $cell + [int]$card.CropY,
+        [int]$card.Row * $cellH + [int]$card.CropY,
         [int]$card.CropW,
         [int]$card.CropH
     )

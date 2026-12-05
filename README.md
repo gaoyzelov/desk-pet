@@ -34,6 +34,7 @@ desk-pet 是一个常驻桌面的像素宠物。它没有任务栏图标，透�
 - 连续戳第 4 下（或随机摆烂）触发**碰瓷装死**，过几秒自己爬起来
 - 长时间不理它会自己午睡；点击/光标靠近会醒来，醒后有冷却
 - 宠物、气泡和粒子随当前显示器 DPI 与尺寸档位同步缩放
+- 紧凑图集 + 图集/气泡库缓存，降低内存并减少角色切换延迟
 - Last Tick 保留“倒着走”的行走彩蛋
 - 中文/符号气泡，得意黑 Smiley Sans Oblique，同类台词不连续重复
 - 粒子：爱心、星星、Zzz、怒气、汗滴、落地灰尘
@@ -183,7 +184,7 @@ CI 在 Windows runner 上运行 CPU/GPU 两条线的 fmt、clippy、test 和 rel
 
 素材生成脚本：
 
-- `tools/prepare_assets.ps1`：生成 Gum Bot / Mimic 透明图集（Last Tick 使用仓库内原图）
+- `tools/prepare_assets.ps1`：生成 Gum Bot / Mimic 透明图集，以及由 Last Tick 原图裁剪的紧凑图集
 - `tools/build_exe_icon.ps1`：生成多分辨率 exe 图标
 - `tools/build_readme_preview.ps1`：生成 README 预览图
 - `tools/package_release.ps1`：构建并打包完整 release zip（`-Gpu` 可选 GPU 版）
@@ -197,7 +198,7 @@ CI 在 Windows runner 上运行 CPU/GPU 两条线的 fmt、clippy、test 和 rel
 |---|---|---|---|
 | Gum Bot | GrafxKid | CC0 1.0 | 是 |
 | Mimic | LuizMelo | CC0 1.0 | 是 |
-| Last Tick 黑猫 | Last tick | 作者条款：禁止以文件形式再分发 | 是（`black.png`；ginger/white 仅存档） |
+| Last Tick 黑猫 | Last tick | 作者条款：禁止以文件形式再分发 | 是（`sprites.png`，由 black.png 裁剪；ginger/white 仅存档） |
 | Smiley Sans / 得意黑 | atelierAnchor | SIL OFL 1.1（RFN `<Smiley>` / `<得意黑>`） | 是（嵌入字体） |
 | Pumpkin | shuaa | CC0 1.0 | 否（未使用候选） |
 | 应用图标 | gaozelov | 项目原创 | 是 |

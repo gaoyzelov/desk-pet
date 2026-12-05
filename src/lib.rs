@@ -14,6 +14,7 @@ mod single_instance;
 mod species;
 mod tray;
 
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -50,7 +51,7 @@ struct App {
     layered: Option<LayeredWindow>,
     renderer: Option<Renderer>,
     pet: Option<Pet>,
-    bubble_bank: Option<BubbleBank>,
+    bubble_bank: Option<Rc<BubbleBank>>,
     active_bubble: Option<usize>,
     bubble_until: Option<Instant>,
     audio: Option<Audio>,
@@ -58,6 +59,9 @@ struct App {
     particles: Particles,
     canvas: Vec<u8>,
     sheet: Option<Rc<PetSheet>>,
+    sheets: HashMap<PetKind, Rc<PetSheet>>,
+    bubbles: HashMap<PetKind, Rc<BubbleBank>>,
+    bubble_scale: f32,
     pet_kind: PetKind,
     last_zzz: Instant,
     last_particles_active: bool,

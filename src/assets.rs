@@ -31,20 +31,19 @@ pub fn load_pet(kind: PetKind) -> Result<PetSheet> {
         }
         PetKind::Mimic => {
             const SHEET: &[u8] = include_bytes!("../assets/pets/mimic/sprites.png");
-            let mut sheet = load_sheet(SHEET, "mimic/sprites", 14, 14, 146, 146)?;
-            // The attack tongue reaches the edge of the source frame; use a
-            // tighter viewport so the mimic body stays readable on the desktop.
+            let mut sheet = load_sheet(SHEET, "mimic/sprites", 14, 14, 96, 64)?;
+            // The generated sheet is already cropped to the character viewport.
             sheet.crop = Rect {
-                x: 24,
-                y: 34,
+                x: 0,
+                y: 0,
                 width: 96,
                 height: 64,
             };
             sheet
         }
         PetKind::LastTick => {
-            const SHEET: &[u8] = include_bytes!("../assets/pets/lasttick64/black.png");
-            load_sheet(SHEET, "lasttick64/black", 14, 72, 64, 64)?
+            const SHEET: &[u8] = include_bytes!("../assets/pets/lasttick64/sprites.png");
+            load_sheet(SHEET, "lasttick64/sprites", 14, 13, 64, 64)?
         }
     };
     validate_clips(kind, &sheet)?;
@@ -194,6 +193,20 @@ mod tests {
             eprintln!("{kind:?}: crop={:?}", sheet.crop);
             assert!(sheet.crop.width > 0);
             assert!(sheet.crop.height > 0);
+            match kind {
+                PetKind::GumBot => {
+                    assert_eq!((sheet.columns, sheet.rows), (6, 6));
+                    assert_eq!((sheet.cell_width, sheet.cell_height), (32, 32));
+                }
+                PetKind::Mimic => {
+                    assert_eq!((sheet.columns, sheet.rows), (14, 14));
+                    assert_eq!((sheet.cell_width, sheet.cell_height), (96, 64));
+                }
+                PetKind::LastTick => {
+                    assert_eq!((sheet.columns, sheet.rows), (14, 13));
+                    assert_eq!((sheet.cell_width, sheet.cell_height), (64, 64));
+                }
+            }
         }
     }
 }

@@ -6,7 +6,7 @@ editing/recoloring allowed; credit optional. Do not redistribute the assets as
 files, resell them, or use them for AI training.
 
 These files are included in this repository to restore the original desk-pet
-character at the repository owner's request. `black.png` is used at runtime;
+character at the repository owner's request. `sprites.png` is generated from `black.png` and used at runtime;
 `ginger.png` and `white.png` are archived but not loaded.
 
 If you are the rights holder and believe this inclusion infringes your rights,
