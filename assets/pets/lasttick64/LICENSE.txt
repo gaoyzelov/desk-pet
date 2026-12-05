@@ -1,0 +1,14 @@
+Last tick — 64x64 FREE Pixel Cats animated NPC
+Author: Last tick
+Source: https://last-tick.itch.io/animated-pixel-cats-64x64
+License terms (from the author's page): commercial and personal projects allowed;
+editing/recoloring allowed; credit optional. Do not redistribute the assets as
+files, resell them, or use them for AI training.
+
+These files are included in this repository as an archived copy of the original
+desk-pet character by explicit request of the repository owner.
+
+If you are the rights holder and believe this inclusion infringes your rights,
+please open an issue at https://github.com/gaoyzelov/desk-pet/issues and the
+files will be removed promptly. This takedown notice does not replace or expand
+the author's license terms.

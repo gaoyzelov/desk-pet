@@ -97,7 +97,7 @@ src/
   tray.rs       托盘/右键菜单
   config.rs     配置读写
 build.rs        winresource 嵌入 exe 图标/版本信息
-assets/         Last tick 黑猫精灵表、得意黑字体及许可证、ICO
+assets/         Gum Bot / Mimic 素材、Last tick 历史素材、得意黑字体及许可证、ICO
 ```
 
 ## 素材与授权
@@ -106,12 +106,22 @@ assets/         Last tick 黑猫精灵表、得意黑字体及许可证、ICO
 - 宝箱怪 Mimic：LuizMelo《Monsters Creatures Fantasy 2》，CC0 1.0；见 `assets/pets/mimic/LICENSE.txt`
 - 字体：Smiley Sans / 得意黑，SIL OFL 1.1；见 `assets/fonts/OFL-SmileySans.txt`
 - 音效：全部运行时程序化合成，无外部音频素材
-- Last Tick 黑猫：旧版角色，已不在当前构建中使用；原始 PNG 不进入公开仓库
+- Last Tick 黑猫：初版角色，原始 PNG 已按要求存档在 `assets/pets/lasttick64/`；当前构建不加载它，作者条款不允许单独再分发素材文件
+
+## 版权与下架声明
+
+本项目是个人开源项目。所有素材版权归原作者所有，代码使用 MIT OR Apache-2.0。
+
+如果你认为本仓库中的任何素材侵犯了你的权益，请通过
+[GitHub Issues](https://github.com/gaoyzelov/desk-pet/issues) 联系，我们会在确认后立即删除相关内容。
+该声明仅提供下架联系渠道，不代表获得作者授权，也不替代素材本身的许可条款。
+
+Last Tick 黑猫素材是按仓库所有者要求保留的初版存档；若原作者或权利人提出异议，将优先删除该目录。
 
 ## 许可证
 
 - 代码：`MIT OR Apache-2.0`，可任选其一；见 `LICENSE-MIT` 与 `LICENSE-APACHE`
-- 素材：黑猫精灵来自 Last tick，不可单独再分发素材文件；字体采用 SIL OFL 1.1。详见 `assets/CREDITS.md`
+- 素材：Gum Bot / Mimic 为 CC0；Last Tick 黑猫按其作者条款不可单独再分发；字体采用 SIL OFL 1.1。详见 `assets/CREDITS.md`
 
 ## 已知限制
 
