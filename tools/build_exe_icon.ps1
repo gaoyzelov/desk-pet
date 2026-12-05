@@ -4,6 +4,17 @@ param(
 
 Add-Type -AssemblyName System.Drawing
 
+function New-RoundedPath([float]$x, [float]$y, [float]$w, [float]$h, [float]$r) {
+    $path = [System.Drawing.Drawing2D.GraphicsPath]::new()
+    $d = $r * 2
+    $path.AddArc($x, $y, $d, $d, 180, 90)
+    $path.AddArc($x + $w - $d, $y, $d, $d, 270, 90)
+    $path.AddArc($x + $w - $d, $y + $h - $d, $d, $d, 0, 90)
+    $path.AddArc($x, $y + $h - $d, $d, $d, 90, 90)
+    $path.CloseFigure()
+    return $path
+}
+
 function New-BrandBitmap([int]$size) {
     $bmp = [System.Drawing.Bitmap]::new($size, $size, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
@@ -12,67 +23,78 @@ function New-BrandBitmap([int]$size) {
     $g.Clear([System.Drawing.Color]::Transparent)
 
     $s = [float]$size
-    $c = $s / 2.0
-    $r = $s * 0.455
-    $outline = [Math]::Max(1.0, $s * 0.045)
-    $dark = [System.Drawing.Color]::FromArgb(255, 28, 28, 30)
-    $yellow = [System.Drawing.Color]::FromArgb(255, 255, 232, 140)
-    $white = [System.Drawing.Color]::FromArgb(255, 255, 255, 255)
-    $pink = [System.Drawing.Color]::FromArgb(255, 255, 118, 154)
+    $dark = [System.Drawing.Color]::FromArgb(255, 24, 27, 32)
+    $yellow = [System.Drawing.Color]::FromArgb(255, 255, 226, 126)
+    $screen = [System.Drawing.Color]::FromArgb(255, 21, 37, 48)
+    $mint = [System.Drawing.Color]::FromArgb(255, 126, 244, 201)
+    $pink = [System.Drawing.Color]::FromArgb(255, 255, 124, 157)
 
     $darkBrush = [System.Drawing.SolidBrush]::new($dark)
     $yellowBrush = [System.Drawing.SolidBrush]::new($yellow)
-    $whiteBrush = [System.Drawing.SolidBrush]::new($white)
+    $screenBrush = [System.Drawing.SolidBrush]::new($screen)
+    $mintBrush = [System.Drawing.SolidBrush]::new($mint)
     $pinkBrush = [System.Drawing.SolidBrush]::new($pink)
-    $pen = [System.Drawing.Pen]::new($dark, [float]$outline)
-    $pen.LineJoin = [System.Drawing.Drawing2D.LineJoin]::Round
+    $outline = [System.Drawing.Pen]::new($dark, [Math]::Max(1.0, $s * 0.045))
+    $outline.LineJoin = [System.Drawing.Drawing2D.LineJoin]::Round
+    $softPen = [System.Drawing.Pen]::new($dark, [Math]::Max(1.0, $s * 0.025))
+    $softPen.LineJoin = [System.Drawing.Drawing2D.LineJoin]::Round
 
-    $g.FillEllipse($yellowBrush, $c - $r, $c - $r, 2 * $r, 2 * $r)
-    $g.DrawEllipse($pen, $c - $r, $c - $r, 2 * $r, 2 * $r)
+    # Speech-bubble body with a small tail.
+    $tail = [System.Drawing.PointF[]]@(
+        [System.Drawing.PointF]::new($s * 0.20, $s * 0.70),
+        [System.Drawing.PointF]::new($s * 0.38, $s * 0.70),
+        [System.Drawing.PointF]::new($s * 0.19, $s * 0.93)
+    )
+    $g.FillPolygon($yellowBrush, $tail)
+    $g.DrawPolygon($outline, $tail)
 
-    # Cat ears.
+    $bubble = New-RoundedPath ($s * 0.07) ($s * 0.07) ($s * 0.86) ($s * 0.74) ($s * 0.17)
+    $g.FillPath($yellowBrush, $bubble)
+    $g.DrawPath($outline, $bubble)
+
+    # Cat ears on top of the little screen.
     $leftEar = [System.Drawing.PointF[]]@(
-        [System.Drawing.PointF]::new($c - 0.27 * $s, $c - 0.08 * $s),
-        [System.Drawing.PointF]::new($c - 0.20 * $s, $c - 0.42 * $s),
-        [System.Drawing.PointF]::new($c - 0.03 * $s, $c - 0.16 * $s)
+        [System.Drawing.PointF]::new($s * 0.24, $s * 0.34),
+        [System.Drawing.PointF]::new($s * 0.29, $s * 0.13),
+        [System.Drawing.PointF]::new($s * 0.43, $s * 0.30)
     )
     $rightEar = [System.Drawing.PointF[]]@(
-        [System.Drawing.PointF]::new($c + 0.27 * $s, $c - 0.08 * $s),
-        [System.Drawing.PointF]::new($c + 0.20 * $s, $c - 0.42 * $s),
-        [System.Drawing.PointF]::new($c + 0.03 * $s, $c - 0.16 * $s)
+        [System.Drawing.PointF]::new($s * 0.76, $s * 0.34),
+        [System.Drawing.PointF]::new($s * 0.71, $s * 0.13),
+        [System.Drawing.PointF]::new($s * 0.57, $s * 0.30)
     )
-    $g.FillPolygon($darkBrush, $leftEar)
-    $g.FillPolygon($darkBrush, $rightEar)
+    foreach ($ear in @($leftEar, $rightEar)) {
+        $g.FillPolygon($screenBrush, $ear)
+        $g.DrawPolygon($softPen, $ear)
+    }
 
-    # Cat head.
-    $headW = 0.50 * $s
-    $headH = 0.38 * $s
-    $headX = $c - $headW / 2
-    $headY = $c - 0.14 * $s
-    $g.FillEllipse($darkBrush, $headX, $headY, $headW, $headH)
+    # Screen face.
+    $face = New-RoundedPath ($s * 0.19) ($s * 0.27) ($s * 0.62) ($s * 0.42) ($s * 0.09)
+    $g.FillPath($screenBrush, $face)
+    $g.DrawPath($softPen, $face)
 
-    # Eyes.
-    $eyeW = 0.105 * $s
-    $eyeH = 0.115 * $s
-    $eyeY = $c - 0.035 * $s
-    $g.FillEllipse($whiteBrush, $c - 0.145 * $s - $eyeW / 2, $eyeY, $eyeW, $eyeH)
-    $g.FillEllipse($whiteBrush, $c + 0.145 * $s - $eyeW / 2, $eyeY, $eyeW, $eyeH)
+    # Mint eyes.
+    $eyeW = $s * 0.10
+    $eyeH = $s * 0.14
+    $eyeY = $s * 0.40
+    $g.FillRectangle($mintBrush, $s * 0.32, $eyeY, $eyeW, $eyeH)
+    $g.FillRectangle($mintBrush, $s * 0.58, $eyeY, $eyeW, $eyeH)
 
-    # Nose and mouth.
+    # Pink nose.
     $nose = [System.Drawing.PointF[]]@(
-        [System.Drawing.PointF]::new($c - 0.028 * $s, $c + 0.09 * $s),
-        [System.Drawing.PointF]::new($c + 0.028 * $s, $c + 0.09 * $s),
-        [System.Drawing.PointF]::new($c, $c + 0.125 * $s)
+        [System.Drawing.PointF]::new($s * 0.47, $s * 0.58),
+        [System.Drawing.PointF]::new($s * 0.53, $s * 0.58),
+        [System.Drawing.PointF]::new($s * 0.50, $s * 0.62)
     )
     $g.FillPolygon($pinkBrush, $nose)
-    $mouthPen = [System.Drawing.Pen]::new($pink, [Math]::Max(1.0, $s * 0.014))
-    $g.DrawArc($mouthPen, $c - 0.08 * $s, $c + 0.10 * $s, 0.08 * $s, 0.08 * $s, 0, 180)
-    $g.DrawArc($mouthPen, $c, $c + 0.10 * $s, 0.08 * $s, 0.08 * $s, 0, 180)
 
-    $mouthPen.Dispose()
-    $pen.Dispose()
+    $bubble.Dispose()
+    $face.Dispose()
+    $softPen.Dispose()
+    $outline.Dispose()
     $pinkBrush.Dispose()
-    $whiteBrush.Dispose()
+    $mintBrush.Dispose()
+    $screenBrush.Dispose()
     $yellowBrush.Dispose()
     $darkBrush.Dispose()
     $g.Dispose()

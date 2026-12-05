@@ -22,10 +22,10 @@ pub struct TrayState {
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum TrayAction {
     ToggleVisible,
-    CycleSize,
+    SetSize(u32),
     SelectPet(PetKind),
     ToggleSound,
-    CycleVolume,
+    SetVolume(u8),
     ToggleQuiet,
     ToggleAlwaysOnTop,
     ToggleAutostart,
@@ -35,24 +35,32 @@ pub enum TrayAction {
 
 struct TrayIds {
     visible_tray: MenuId,
-    size_tray: MenuId,
+    size_small_tray: MenuId,
+    size_medium_tray: MenuId,
+    size_large_tray: MenuId,
     pet_gum_tray: MenuId,
     pet_mimic_tray: MenuId,
     pet_last_tick_tray: MenuId,
     sound_tray: MenuId,
-    volume_tray: MenuId,
+    volume_low_tray: MenuId,
+    volume_medium_tray: MenuId,
+    volume_high_tray: MenuId,
     quiet_tray: MenuId,
     top_tray: MenuId,
     autostart_tray: MenuId,
     about_tray: MenuId,
     quit_tray: MenuId,
     visible_ctx: MenuId,
-    size_ctx: MenuId,
+    size_small_ctx: MenuId,
+    size_medium_ctx: MenuId,
+    size_large_ctx: MenuId,
     pet_gum_ctx: MenuId,
     pet_mimic_ctx: MenuId,
     pet_last_tick_ctx: MenuId,
     sound_ctx: MenuId,
-    volume_ctx: MenuId,
+    volume_low_ctx: MenuId,
+    volume_medium_ctx: MenuId,
+    volume_high_ctx: MenuId,
     quiet_ctx: MenuId,
     top_ctx: MenuId,
     autostart_ctx: MenuId,
@@ -63,22 +71,30 @@ struct TrayIds {
 pub struct Tray {
     icon: TrayIcon,
     tray_visible: CheckMenuItem,
-    tray_size: MenuItem,
+    tray_size_small: CheckMenuItem,
+    tray_size_medium: CheckMenuItem,
+    tray_size_large: CheckMenuItem,
     tray_pet_gum: CheckMenuItem,
     tray_pet_mimic: CheckMenuItem,
     tray_pet_last_tick: CheckMenuItem,
     tray_sound: CheckMenuItem,
-    tray_volume: MenuItem,
+    tray_volume_low: CheckMenuItem,
+    tray_volume_medium: CheckMenuItem,
+    tray_volume_high: CheckMenuItem,
     tray_quiet: CheckMenuItem,
     tray_top: CheckMenuItem,
     tray_autostart: CheckMenuItem,
     ctx_visible: MenuItem,
-    ctx_size: MenuItem,
+    ctx_size_small: CheckMenuItem,
+    ctx_size_medium: CheckMenuItem,
+    ctx_size_large: CheckMenuItem,
     ctx_pet_gum: CheckMenuItem,
     ctx_pet_mimic: CheckMenuItem,
     ctx_pet_last_tick: CheckMenuItem,
     ctx_sound: CheckMenuItem,
-    ctx_volume: MenuItem,
+    ctx_volume_low: CheckMenuItem,
+    ctx_volume_medium: CheckMenuItem,
+    ctx_volume_high: CheckMenuItem,
     ctx_quiet: CheckMenuItem,
     ctx_top: CheckMenuItem,
     ctx_autostart: CheckMenuItem,
@@ -90,7 +106,19 @@ impl Tray {
     pub fn new(icon: Icon, state: TrayState) -> Result<Self> {
         let tray_menu = Menu::new();
         let tray_visible = CheckMenuItem::new("显示宠物", true, state.visible, None);
-        let tray_size = MenuItem::new(size_label(state.scale), true, None);
+        let tray_size = Submenu::new("尺寸", true);
+        let tray_size_small = CheckMenuItem::new("小 3x", true, state.scale == 3, None);
+        let tray_size_medium = CheckMenuItem::new("中 4x", true, state.scale == 4, None);
+        let tray_size_large = CheckMenuItem::new("大 5x", true, state.scale == 5, None);
+        tray_size
+            .append(&tray_size_small)
+            .context("tray size small item")?;
+        tray_size
+            .append(&tray_size_medium)
+            .context("tray size medium item")?;
+        tray_size
+            .append(&tray_size_large)
+            .context("tray size large item")?;
         let tray_pet = Submenu::new("角色", true);
         let tray_pet_gum = CheckMenuItem::new("小电视", true, state.pet == PetKind::GumBot, None);
         let tray_pet_mimic = CheckMenuItem::new("宝箱怪", true, state.pet == PetKind::Mimic, None);
@@ -106,11 +134,23 @@ impl Tray {
             .append(&tray_pet_last_tick)
             .context("tray pet last tick item")?;
         let tray_sound = CheckMenuItem::new("音效", true, state.sound, None);
-        let tray_volume = MenuItem::new(volume_label(state.volume), true, None);
+        let tray_volume = Submenu::new("音量", true);
+        let tray_volume_low = CheckMenuItem::new("低", true, state.volume == 0, None);
+        let tray_volume_medium = CheckMenuItem::new("中", true, state.volume == 1, None);
+        let tray_volume_high = CheckMenuItem::new("高", true, state.volume == 2, None);
+        tray_volume
+            .append(&tray_volume_low)
+            .context("tray volume low item")?;
+        tray_volume
+            .append(&tray_volume_medium)
+            .context("tray volume medium item")?;
+        tray_volume
+            .append(&tray_volume_high)
+            .context("tray volume high item")?;
         let tray_quiet = CheckMenuItem::new("闭嘴模式", true, state.quiet, None);
         let tray_top = CheckMenuItem::new("窗口置顶", true, state.always_on_top, None);
         let tray_autostart = CheckMenuItem::new("开机自启", true, state.autostart, None);
-        let about_tray = MenuItem::new("关于 desk-pet", true, None);
+        let about_tray = MenuItem::new("关于", true, None);
         let quit_tray = MenuItem::new("退出", true, None);
         let separator = PredefinedMenuItem::separator();
         let separator2 = PredefinedMenuItem::separator();
@@ -141,7 +181,19 @@ impl Tray {
             true,
             None,
         );
-        let ctx_size = MenuItem::new(size_label(state.scale), true, None);
+        let ctx_size = Submenu::new("尺寸", true);
+        let ctx_size_small = CheckMenuItem::new("小 3x", true, state.scale == 3, None);
+        let ctx_size_medium = CheckMenuItem::new("中 4x", true, state.scale == 4, None);
+        let ctx_size_large = CheckMenuItem::new("大 5x", true, state.scale == 5, None);
+        ctx_size
+            .append(&ctx_size_small)
+            .context("ctx size small item")?;
+        ctx_size
+            .append(&ctx_size_medium)
+            .context("ctx size medium item")?;
+        ctx_size
+            .append(&ctx_size_large)
+            .context("ctx size large item")?;
         let ctx_pet = Submenu::new("角色", true);
         let ctx_pet_gum = CheckMenuItem::new("小电视", true, state.pet == PetKind::GumBot, None);
         let ctx_pet_mimic = CheckMenuItem::new("宝箱怪", true, state.pet == PetKind::Mimic, None);
@@ -155,11 +207,23 @@ impl Tray {
             .append(&ctx_pet_last_tick)
             .context("ctx pet last tick item")?;
         let ctx_sound = CheckMenuItem::new("音效", true, state.sound, None);
-        let ctx_volume = MenuItem::new(volume_label(state.volume), true, None);
+        let ctx_volume = Submenu::new("音量", true);
+        let ctx_volume_low = CheckMenuItem::new("低", true, state.volume == 0, None);
+        let ctx_volume_medium = CheckMenuItem::new("中", true, state.volume == 1, None);
+        let ctx_volume_high = CheckMenuItem::new("高", true, state.volume == 2, None);
+        ctx_volume
+            .append(&ctx_volume_low)
+            .context("ctx volume low item")?;
+        ctx_volume
+            .append(&ctx_volume_medium)
+            .context("ctx volume medium item")?;
+        ctx_volume
+            .append(&ctx_volume_high)
+            .context("ctx volume high item")?;
         let ctx_quiet = CheckMenuItem::new("闭嘴模式", true, state.quiet, None);
         let ctx_top = CheckMenuItem::new("窗口置顶", true, state.always_on_top, None);
         let ctx_autostart = CheckMenuItem::new("开机自启", true, state.autostart, None);
-        let about_ctx = MenuItem::new("关于 desk-pet", true, None);
+        let about_ctx = MenuItem::new("关于", true, None);
         let quit_ctx = MenuItem::new("退出", true, None);
         let ctx_separator = PredefinedMenuItem::separator();
         let ctx_separator2 = PredefinedMenuItem::separator();
@@ -186,24 +250,32 @@ impl Tray {
 
         let ids = TrayIds {
             visible_tray: tray_visible.id().clone(),
-            size_tray: tray_size.id().clone(),
+            size_small_tray: tray_size_small.id().clone(),
+            size_medium_tray: tray_size_medium.id().clone(),
+            size_large_tray: tray_size_large.id().clone(),
             pet_gum_tray: tray_pet_gum.id().clone(),
             pet_mimic_tray: tray_pet_mimic.id().clone(),
             pet_last_tick_tray: tray_pet_last_tick.id().clone(),
             sound_tray: tray_sound.id().clone(),
-            volume_tray: tray_volume.id().clone(),
+            volume_low_tray: tray_volume_low.id().clone(),
+            volume_medium_tray: tray_volume_medium.id().clone(),
+            volume_high_tray: tray_volume_high.id().clone(),
             quiet_tray: tray_quiet.id().clone(),
             top_tray: tray_top.id().clone(),
             autostart_tray: tray_autostart.id().clone(),
             about_tray: about_tray.id().clone(),
             quit_tray: quit_tray.id().clone(),
             visible_ctx: ctx_visible.id().clone(),
-            size_ctx: ctx_size.id().clone(),
+            size_small_ctx: ctx_size_small.id().clone(),
+            size_medium_ctx: ctx_size_medium.id().clone(),
+            size_large_ctx: ctx_size_large.id().clone(),
             pet_gum_ctx: ctx_pet_gum.id().clone(),
             pet_mimic_ctx: ctx_pet_mimic.id().clone(),
             pet_last_tick_ctx: ctx_pet_last_tick.id().clone(),
             sound_ctx: ctx_sound.id().clone(),
-            volume_ctx: ctx_volume.id().clone(),
+            volume_low_ctx: ctx_volume_low.id().clone(),
+            volume_medium_ctx: ctx_volume_medium.id().clone(),
+            volume_high_ctx: ctx_volume_high.id().clone(),
             quiet_ctx: ctx_quiet.id().clone(),
             top_ctx: ctx_top.id().clone(),
             autostart_ctx: ctx_autostart.id().clone(),
@@ -223,22 +295,30 @@ impl Tray {
         Ok(Self {
             icon,
             tray_visible,
-            tray_size,
+            tray_size_small,
+            tray_size_medium,
+            tray_size_large,
             tray_pet_gum,
             tray_pet_mimic,
             tray_pet_last_tick,
             tray_sound,
-            tray_volume,
+            tray_volume_low,
+            tray_volume_medium,
+            tray_volume_high,
             tray_quiet,
             tray_top,
             tray_autostart,
             ctx_visible,
-            ctx_size,
+            ctx_size_small,
+            ctx_size_medium,
+            ctx_size_large,
             ctx_pet_gum,
             ctx_pet_mimic,
             ctx_pet_last_tick,
             ctx_sound,
-            ctx_volume,
+            ctx_volume_low,
+            ctx_volume_medium,
+            ctx_volume_high,
             ctx_quiet,
             ctx_top,
             ctx_autostart,
@@ -250,8 +330,12 @@ impl Tray {
     pub fn action_for(&self, id: &MenuId) -> Option<TrayAction> {
         if id == &self.ids.visible_tray || id == &self.ids.visible_ctx {
             Some(TrayAction::ToggleVisible)
-        } else if id == &self.ids.size_tray || id == &self.ids.size_ctx {
-            Some(TrayAction::CycleSize)
+        } else if id == &self.ids.size_small_tray || id == &self.ids.size_small_ctx {
+            Some(TrayAction::SetSize(3))
+        } else if id == &self.ids.size_medium_tray || id == &self.ids.size_medium_ctx {
+            Some(TrayAction::SetSize(4))
+        } else if id == &self.ids.size_large_tray || id == &self.ids.size_large_ctx {
+            Some(TrayAction::SetSize(5))
         } else if id == &self.ids.pet_gum_tray || id == &self.ids.pet_gum_ctx {
             Some(TrayAction::SelectPet(PetKind::GumBot))
         } else if id == &self.ids.pet_mimic_tray || id == &self.ids.pet_mimic_ctx {
@@ -260,8 +344,12 @@ impl Tray {
             Some(TrayAction::SelectPet(PetKind::LastTick))
         } else if id == &self.ids.sound_tray || id == &self.ids.sound_ctx {
             Some(TrayAction::ToggleSound)
-        } else if id == &self.ids.volume_tray || id == &self.ids.volume_ctx {
-            Some(TrayAction::CycleVolume)
+        } else if id == &self.ids.volume_low_tray || id == &self.ids.volume_low_ctx {
+            Some(TrayAction::SetVolume(0))
+        } else if id == &self.ids.volume_medium_tray || id == &self.ids.volume_medium_ctx {
+            Some(TrayAction::SetVolume(1))
+        } else if id == &self.ids.volume_high_tray || id == &self.ids.volume_high_ctx {
+            Some(TrayAction::SetVolume(2))
         } else if id == &self.ids.quiet_tray || id == &self.ids.quiet_ctx {
             Some(TrayAction::ToggleQuiet)
         } else if id == &self.ids.top_tray || id == &self.ids.top_ctx {
@@ -284,8 +372,12 @@ impl Tray {
         } else {
             "显示宠物"
         });
-        self.tray_size.set_text(size_label(state.scale));
-        self.ctx_size.set_text(size_label(state.scale));
+        self.tray_size_small.set_checked(state.scale == 3);
+        self.tray_size_medium.set_checked(state.scale == 4);
+        self.tray_size_large.set_checked(state.scale == 5);
+        self.ctx_size_small.set_checked(state.scale == 3);
+        self.ctx_size_medium.set_checked(state.scale == 4);
+        self.ctx_size_large.set_checked(state.scale == 5);
         self.tray_pet_gum.set_checked(state.pet == PetKind::GumBot);
         self.tray_pet_mimic.set_checked(state.pet == PetKind::Mimic);
         self.tray_pet_last_tick
@@ -296,8 +388,12 @@ impl Tray {
             .set_checked(state.pet == PetKind::LastTick);
         self.tray_sound.set_checked(state.sound);
         self.ctx_sound.set_checked(state.sound);
-        self.tray_volume.set_text(volume_label(state.volume));
-        self.ctx_volume.set_text(volume_label(state.volume));
+        self.tray_volume_low.set_checked(state.volume == 0);
+        self.tray_volume_medium.set_checked(state.volume == 1);
+        self.tray_volume_high.set_checked(state.volume == 2);
+        self.ctx_volume_low.set_checked(state.volume == 0);
+        self.ctx_volume_medium.set_checked(state.volume == 1);
+        self.ctx_volume_high.set_checked(state.volume == 2);
         self.tray_quiet.set_checked(state.quiet);
         self.ctx_quiet.set_checked(state.quiet);
         self.tray_top.set_checked(state.always_on_top);
@@ -328,22 +424,6 @@ impl Tray {
 
 fn tooltip_text(pet: PetKind, status: &str) -> String {
     format!("desk-pet · {} · {status}", pet.label())
-}
-
-fn size_label(scale: u32) -> &'static str {
-    match scale {
-        3 => "尺寸：小",
-        5 => "尺寸：大",
-        _ => "尺寸：中",
-    }
-}
-
-fn volume_label(volume: u8) -> &'static str {
-    match volume {
-        0 => "音量：低",
-        2 => "音量：高",
-        _ => "音量：中",
-    }
 }
 
 pub fn icon_from_sheet(sheet: &PetSheet, row: u32, kind: PetKind) -> Result<Icon> {

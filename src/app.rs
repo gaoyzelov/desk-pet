@@ -771,19 +771,16 @@ impl App {
                 self.save_state();
                 self.last_save = Instant::now();
             }
-            TrayAction::CycleSize => {
-                let next = match self.config.scale {
-                    3 => 4,
-                    4 => 5,
-                    _ => 3,
-                };
-                let physical = effective_scale(next, self.current_dpi, self.base_dpi);
-                match self.apply_physical_scale(physical) {
-                    Ok(()) => {
-                        self.config.scale = next;
-                        self.config.save();
+            TrayAction::SetSize(scale) => {
+                if scale != self.config.scale {
+                    let physical = effective_scale(scale, self.current_dpi, self.base_dpi);
+                    match self.apply_physical_scale(physical) {
+                        Ok(()) => {
+                            self.config.scale = scale;
+                            self.config.save();
+                        }
+                        Err(err) => logging::error(&format!("failed to resize pet: {err:#}")),
                     }
-                    Err(err) => logging::error(&format!("failed to resize pet: {err:#}")),
                 }
             }
             TrayAction::SelectPet(kind) => {
@@ -808,13 +805,15 @@ impl App {
                     audio.play(Sound::Speak, self.volume_factor(), self.pet_kind);
                 }
             }
-            TrayAction::CycleVolume => {
-                self.config.volume = (self.config.volume + 1) % 3;
-                self.config.save();
-                if self.sound_enabled
-                    && let Some(audio) = self.audio.as_ref()
-                {
-                    audio.play(Sound::Speak, self.volume_factor(), self.pet_kind);
+            TrayAction::SetVolume(volume) => {
+                if volume != self.config.volume {
+                    self.config.volume = volume;
+                    self.config.save();
+                    if self.sound_enabled
+                        && let Some(audio) = self.audio.as_ref()
+                    {
+                        audio.play(Sound::Speak, self.volume_factor(), self.pet_kind);
+                    }
                 }
             }
             TrayAction::ToggleQuiet => {
@@ -1301,7 +1300,7 @@ fn show_fatal_box(message: &str) {
 fn show_about_box() {
     let message = about_text();
     let text: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
-    let title: Vec<u16> = "关于 desk-pet".encode_utf16().chain(Some(0)).collect();
+    let title: Vec<u16> = "关于".encode_utf16().chain(Some(0)).collect();
     unsafe {
         MessageBoxW(
             None,
@@ -1325,27 +1324,13 @@ fn about_text() -> String {
 
 ",
             "一台成精的小电视、一只宝箱怪，或一只倒着走的黑猫。
-",
-            "可以随时在托盘菜单里换角色。
 
 ",
             "作者：{}
 ",
             "仓库：{}
 ",
-            "许可：{}
-
-",
-            "角色素材：Gum Bot（GrafxKid）/ Mimic（LuizMelo）为 CC0；
-",
-            "Last Tick 黑猫版权归原作者，条款见 assets/CREDITS.md。
-",
-            "字体：Smiley Sans / 得意黑（SIL OFL 1.1）
-",
-            "音效：每个角色独立程序化合成
-
-",
-            "右键或托盘菜单可以调整我。"
+            "许可：{}"
         ),
         env!("CARGO_PKG_VERSION"),
         authors,
@@ -1433,8 +1418,10 @@ mod tests {
         assert!(text.contains("gaozelov"));
         assert!(text.contains("github.com/gaoyzelov/desk-pet"));
         assert!(text.contains("Apache-2.0"));
-        assert!(text.contains("CC0"));
-        assert!(text.contains("Last Tick"));
+        assert!(!text.contains("字体"));
+        assert!(!text.contains("音效"));
+        assert!(!text.contains("素材"));
+        assert!(!text.contains("右键"));
     }
 
     #[test]
