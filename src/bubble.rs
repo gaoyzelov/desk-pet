@@ -4,6 +4,9 @@ use std::collections::HashMap;
 use anyhow::Result;
 use cosmic_text::{Align, Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache};
 
+use crate::bubble_lines::LINES;
+use crate::species::PetKind;
+
 pub struct BubbleImage {
     pub width: u32,
     pub height: u32,
@@ -48,82 +51,6 @@ impl BubbleKind {
 
 const SMILEY_SANS: &[u8] = include_bytes!("../assets/fonts/SmileySans-Oblique.ttf");
 
-pub const LINES: &[(BubbleKind, &str)] = &[
-    (BubbleKind::Moonwalk, "我就喜欢倒着走，\n这是我的Style"),
-    (BubbleKind::Moonwalk, "倒着走怎么了？\n这叫走位"),
-    (BubbleKind::Moonwalk, "看不惯？\n憋着"),
-    (BubbleKind::Poke, "别戳了，\n再戳收费"),
-    (BubbleKind::Poke, "手感不错吧？\n摸一下五块"),
-    (BubbleKind::Poke, "你礼貌吗？"),
-    (BubbleKind::Poke, "再碰我就报警了"),
-    (BubbleKind::Poke, "想我了就直说"),
-    (BubbleKind::Poke, "过来，\n让本喵看看"),
-    (BubbleKind::Poke, "本喵出场费很贵的"),
-    (BubbleKind::Poke, "？"),
-    (BubbleKind::Poke, "？？？"),
-    (BubbleKind::Flirty, "♪"),
-    (BubbleKind::Flirty, "别看了，\n再看就爱上我了"),
-    (BubbleKind::Flirty, "你再看，\n我就亲你了"),
-    (BubbleKind::Flirty, "确认过眼神，\n是铲屎的人"),
-    (BubbleKind::Flirty, "今天也很可爱，\n除了工作的时候"),
-    (BubbleKind::Cheeky, "你急了？"),
-    (BubbleKind::Cheeky, "就这？"),
-    (BubbleKind::Cheeky, "你打我呀"),
-    (BubbleKind::Cheeky, "略略略"),
-    (BubbleKind::Cheeky, "气不气？"),
-    (BubbleKind::Cheeky, "你管我？"),
-    (BubbleKind::Cheeky, "求我啊"),
-    (BubbleKind::Cheeky, "破防了吧"),
-    (BubbleKind::Cheeky, "不会吧不会吧"),
-    (BubbleKind::Cheeky, "你说的都对，\n但我就是不听"),
-    (BubbleKind::Cheeky, "我就喜欢你看不惯我，\n又干不掉我的样子"),
-    (BubbleKind::Cheeky, "叫声喵听听"),
-    (BubbleKind::Cheeky, "铲屎的，\n过来"),
-    (BubbleKind::Cheeky, "你键盘归我了"),
-    (BubbleKind::Cheeky, "反弹！"),
-    (BubbleKind::Cheeky, "……"),
-    (BubbleKind::Angry, "！"),
-    (BubbleKind::Angry, "！！！"),
-    (BubbleKind::Angry, "炸毛了！"),
-    (BubbleKind::Angry, "再戳就咬你"),
-    (BubbleKind::Angry, "真生气了，\n哄不好的那种"),
-    (BubbleKind::Drag, "放我下来！"),
-    (BubbleKind::Drag, "绑架啦！"),
-    (BubbleKind::Drag, "轻点，\n怕疼"),
-    (BubbleKind::Fall, "我飞了——"),
-    (BubbleKind::Fall, "救命——"),
-    (BubbleKind::Fall, "空中转体三周半"),
-    (BubbleKind::Sleep, "我先睡了，\n你随意"),
-    (BubbleKind::Sleep, "别吵，\n在充电"),
-    (BubbleKind::Sleep, "晚安，\n打工人"),
-    (BubbleKind::Sleep, "Zzz"),
-    (BubbleKind::Dead, "×_×"),
-    (BubbleKind::Dead, "我不活了"),
-    (BubbleKind::Dead, "碰瓷成功，\n赔钱"),
-    (BubbleKind::Dead, "啊，我死了"),
-    (BubbleKind::Dead, "别碰我，\n我死了"),
-    (BubbleKind::Dead, "这日子没法过了"),
-    (BubbleKind::Dead, "我碎了一地"),
-    (BubbleKind::Dead, "需要猫条\n才能复活"),
-    (BubbleKind::Night, "还不睡？\n头发不要了？"),
-    (BubbleKind::Night, "凌晨了，\n睡吧你"),
-    (BubbleKind::Night, "再熬就秃了"),
-    (BubbleKind::Night, "夜深了，\n陪我会儿"),
-    (BubbleKind::Night, "你睡了吗？\n我睡不着"),
-    (BubbleKind::Night, "别卷了，\n命要紧"),
-    (BubbleKind::Onboard, "右键有菜单，\n别乱戳"),
-    (BubbleKind::Onboard, "拖我试试，\n甩出去也行"),
-    (BubbleKind::Onboard, "我是倒着走的，\n望周知"),
-    (BubbleKind::Onboard, "托盘里还有我"),
-    (BubbleKind::Idle, "上班摸鱼？\n带我一个"),
-    (BubbleKind::Idle, "你忙你的，\n我躺我的"),
-    (BubbleKind::Idle, "这破班，\n是一天也上不下去了"),
-    (BubbleKind::Idle, "卷不动了，\n先躺为敬"),
-    (BubbleKind::Idle, "精神状态：\n良好（装的）"),
-    (BubbleKind::Idle, "已读，\n不回"),
-    (BubbleKind::Idle, "主打一个陪伴"),
-];
-
 const PAD: f32 = 16.0;
 const TAIL: u32 = 12;
 const RADIUS: u32 = 16;
@@ -131,7 +58,7 @@ const MARGIN_X: u32 = 8;
 const MARGIN_TOP: u32 = 10;
 
 impl BubbleBank {
-    pub fn render() -> Result<Self> {
+    pub fn render(pet: PetKind) -> Result<Self> {
         let mut font_system = FontSystem::new();
         font_system.db_mut().load_font_data(SMILEY_SANS.to_vec());
         let family = font_system
@@ -146,13 +73,17 @@ impl BubbleBank {
             .unwrap_or_else(|| "Microsoft YaHei".to_string());
         crate::logging::info(&format!("bubble font: {family}"));
 
+        let lines: Vec<_> = LINES
+            .iter()
+            .filter(|(line_pet, _, _)| *line_pet == pet)
+            .collect();
         let mut cache = SwashCache::new();
-        let mut images = Vec::with_capacity(LINES.len());
-        let mut kinds = Vec::with_capacity(LINES.len());
+        let mut images = Vec::with_capacity(lines.len());
+        let mut kinds = Vec::with_capacity(lines.len());
         let mut max_width = 0;
         let mut max_height = 0;
 
-        for (kind, text) in LINES {
+        for (_, kind, text) in lines {
             let image = render_one(
                 &mut font_system,
                 &mut cache,
@@ -666,21 +597,25 @@ mod tests {
     }
 
     #[test]
-    fn symbol_lines_are_present() {
-        for (kind, symbol) in [
-            (BubbleKind::Poke, "？"),
-            (BubbleKind::Angry, "！"),
-            (BubbleKind::Sleep, "Zzz"),
-            (BubbleKind::Flirty, "♪"),
-            (BubbleKind::Cheeky, "……"),
-            (BubbleKind::Dead, "×_×"),
-        ] {
-            assert!(
-                LINES
-                    .iter()
-                    .any(|(candidate, text)| *candidate == kind && *text == symbol),
-                "missing symbol line {symbol:?} for {kind:?}"
-            );
+    fn symbol_lines_are_present_for_each_pet() {
+        for pet in [PetKind::GumBot, PetKind::Mimic] {
+            for (kind, symbol) in [
+                (BubbleKind::Poke, "？"),
+                (BubbleKind::Angry, "！"),
+                (BubbleKind::Sleep, "Zzz"),
+                (BubbleKind::Flirty, "♪"),
+                (BubbleKind::Cheeky, "……"),
+                (BubbleKind::Dead, "×_×"),
+            ] {
+                assert!(
+                    crate::bubble_lines::LINES
+                        .iter()
+                        .any(|(line_pet, candidate, text)| {
+                            *line_pet == pet && *candidate == kind && *text == symbol
+                        }),
+                    "missing symbol line {symbol:?} for {pet:?}/{kind:?}"
+                );
+            }
         }
     }
 }

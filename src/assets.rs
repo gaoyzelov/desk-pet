@@ -1,6 +1,8 @@
 use anyhow::{Context, Result, bail};
 use image::RgbaImage;
 
+use crate::species::PetKind;
+
 #[derive(Copy, Clone, Debug)]
 pub struct Rect {
     pub x: u32,
@@ -17,12 +19,29 @@ pub struct PetSheet {
     pub crop: Rect,
 }
 
-/// Last tick's "64x64 FREE Pixel Cats animated NPC" (black variant).
-/// 14 columns x 72 rows, 64x64 cells. Embedded so the shipped exe does not
-/// need to redistribute the raw asset file next to it.
-pub fn load_lasttick64() -> Result<PetSheet> {
-    const SHEET: &[u8] = include_bytes!("../assets/pets/lasttick64/black.png");
-    load_sheet(SHEET, "lasttick64/black", 14, 72, 64, 64)
+/// Load one of the built-in CC0 pets. The sheets are generated from the
+/// original source files by `tools/prepare_assets.ps1` so the executable can
+/// embed only a compact, uniform grid.
+pub fn load_pet(kind: PetKind) -> Result<PetSheet> {
+    match kind {
+        PetKind::GumBot => {
+            const SHEET: &[u8] = include_bytes!("../assets/pets/gumbot/sprites.png");
+            load_sheet(SHEET, "gumbot/sprites", 6, 6, 32, 32)
+        }
+        PetKind::Mimic => {
+            const SHEET: &[u8] = include_bytes!("../assets/pets/mimic/sprites.png");
+            let mut sheet = load_sheet(SHEET, "mimic/sprites", 14, 14, 146, 146)?;
+            // The attack tongue reaches the edge of the source frame; use a
+            // tighter viewport so the mimic body stays readable on the desktop.
+            sheet.crop = Rect {
+                x: 24,
+                y: 34,
+                width: 96,
+                height: 64,
+            };
+            Ok(sheet)
+        }
+    }
 }
 
 fn load_sheet(
@@ -110,5 +129,20 @@ fn visible_bounds(
         y: min_y,
         width: max_x - min_x + 1,
         height: max_y - min_y + 1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pet_sheets_load_with_body_sized_crops() {
+        for kind in [PetKind::GumBot, PetKind::Mimic] {
+            let sheet = load_pet(kind).unwrap();
+            eprintln!("{kind:?}: crop={:?}", sheet.crop);
+            assert!(sheet.crop.width > 0);
+            assert!(sheet.crop.height > 0);
+        }
     }
 }

@@ -1,18 +1,19 @@
 # desk-pet
 
-一只常驻 Windows 桌面的黑色像素猫。抽象、搞怪、贱兮兮，喜欢倒着走。
+一台常驻 Windows 桌面的小电视，或一只宝箱怪。抽象、搞怪、贱兮兮，走路还带点反骨。
 
 ## 功能
 
 - 透明、置顶、无任务栏图标的桌面宠物窗口（分层窗口 + `UpdateLayeredWindow`）
-- 待机、走路、睡觉、拖拽、甩飞、落地、喵/哈气/挠/打哈欠等行为
+- 两种可切换的宠物：小电视 Gum Bot、宝箱怪 Mimic；每个角色有独立台词和音色
+- 待机、走路、睡觉、拖拽、甩飞、落地、反应等行为
 - 连续戳到第 4 下（或偶尔自己摆烂）会**碰瓷装死**，过几秒自己爬起来
 - 用户长时间不理它（默认 3 分钟）会自己午睡；点击/光标靠近会醒来，醒后有冷却
-- **倒着走**是刻意保留的彩蛋（素材行走左右行接反，见 `src/anim.rs` 注释）
+- **倒着走/倒着爬**是刻意保留的彩蛋；两个角色的行走映射都保留了反向趣味
 - 中文/符号气泡，得意黑 Smiley Sans Oblique，多套贱兮兮台词，按类型/时间轮换，同类不连续重复
-- 程序化合成音效（戳、拖、落地、睡觉、喵等），无外部音频文件
+- 程序化合成音效：小电视用电子蜂鸣/静电/断电声，宝箱怪用木质吱呀/咬合/闷响；无外部音频文件
 - 粒子：爱心、星星、Zzz、怒气、汗滴、落地灰尘
-- 托盘菜单 + 右键菜单：显示/隐藏、尺寸 3x/4x/5x、音效、音量、闭嘴模式、置顶、开机自启、召回宠物、重置首次提示、关于、退出
+- 托盘菜单 + 右键菜单：显示/隐藏、角色切换、尺寸 3x/4x/5x、音效、音量、闭嘴模式、置顶、开机自启、召回宠物、重置首次提示、关于、退出
 - 托盘 tooltip 会显示当前状态（摸鱼/巡逻/睡觉/被绑架/飞行/装死/已隐藏）
 - 配置与位置记忆，单实例互斥，开机自启（HKCU Run，exe 移动后自愈路径）
 - 首次启动会弹一次操作提示，之后不再重复
@@ -35,10 +36,9 @@ cargo run --release --features gpu  # 可选 wgpu 渲染
 Windows 需要 Rust MSVC 工具链（本机已配置）和 Visual Studio Build Tools。产物在
 `target/release/desk-pet.exe`，图标和版本信息已嵌入。默认构建约 6MB；wgpu 会显著增大体积和显存占用。
 
-> **素材准备**：Last Tick 的原始 PNG 不随本仓库分发（素材许可禁止单独再分发文件）。
-> 首次构建前请从 https://last-tick.itch.io/animated-pixel-cats-64x64 下载素材，把黑色猫精灵表放到
-> `assets/pets/lasttick64/black.png`（14×72 格，64×64）；`white.png` / `ginger.png` 可选。
-> 缺失时 `build.rs` 会给出提示。
+> 仓库自带两套 CC0 宠物素材（小电视 Gum Bot、宝箱怪 Mimic），克隆后可直接构建，不需要额外下载。
+> 素材生成脚本见 `tools/prepare_assets.ps1`；原始素材与许可证说明分别在
+> `assets/pets/gumbot/` 和 `assets/pets/mimic/`。
 
 调试期间可用的环境变量：
 
@@ -53,6 +53,7 @@ DESK_PET_NAP_SECS=15       # 缩短宠物自己午睡的闲置阈值，方便测
 `%APPDATA%\desk-pet\config\config.toml`：
 
 ```toml
+pet = "gum_bot"
 quiet = false
 sound = true
 volume = 1
@@ -64,6 +65,7 @@ last_x = 1234
 last_y = 1716
 ```
 
+- `pet`：`gum_bot` 或 `mimic`，当前宠物角色
 - `quiet`：闭嘴模式，只关气泡
 - `sound`：音效开关
 - `volume`：0/1/2，对应低/中/高三档音量
@@ -82,6 +84,8 @@ src/
   main.rs       程序入口（仅负责调用 desk_pet::run）
   lib.rs        模块树、入口 re-export、App/Renderer/AppEvent 等核心类型
   app.rs        事件循环、帧调度、菜单动作、气泡/粒子/音频编排
+  species.rs    宠物种类、每种宠物的动画剪辑映射
+  bubble_lines.rs 每个宠物独立的中文/符号台词池
   pet.rs        行为 FSM（Idle/Walk/Sleep/Drag/Fall/Land/React）、物理、气泡/音效请求
   anim.rs       动画剪辑与播放器
   assets.rs     嵌入精灵表加载、裁剪
@@ -98,9 +102,11 @@ assets/         Last tick 黑猫精灵表、得意黑字体及许可证、ICO
 
 ## 素材与授权
 
-- 黑猫精灵：Last tick《64x64 FREE Pixel Cats animated NPC》，免费/可商用、不可单独再分发素材文件；详见 `assets/CREDITS.md`
+- 小电视 Gum Bot：GrafxKid，CC0 1.0；见 `assets/pets/gumbot/LICENSE.txt`
+- 宝箱怪 Mimic：LuizMelo《Monsters Creatures Fantasy 2》，CC0 1.0；见 `assets/pets/mimic/LICENSE.txt`
 - 字体：Smiley Sans / 得意黑，SIL OFL 1.1；见 `assets/fonts/OFL-SmileySans.txt`
 - 音效：全部运行时程序化合成，无外部音频素材
+- Last Tick 黑猫：旧版角色，已不在当前构建中使用；原始 PNG 不进入公开仓库
 
 ## 许可证
 

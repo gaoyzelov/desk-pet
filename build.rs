@@ -1,14 +1,16 @@
 fn main() {
-    let sheet = std::path::Path::new("assets/pets/lasttick64/black.png");
-    if !sheet.exists() {
-        panic!(
-            "missing {}: download the Last Tick cat pack from \
-             https://last-tick.itch.io/animated-pixel-cats-64x64 and place the black \
-             spritesheet at this path before building",
-            sheet.display()
-        );
+    for sheet in [
+        "assets/pets/gumbot/sprites.png",
+        "assets/pets/mimic/sprites.png",
+    ] {
+        let path = std::path::Path::new(sheet);
+        if !path.exists() {
+            panic!(
+                "missing {sheet}: run tools/prepare_assets.ps1 to regenerate the CC0 pet sheets before building"
+            );
+        }
+        println!("cargo:rerun-if-changed={sheet}");
     }
-    println!("cargo:rerun-if-changed={}", sheet.display());
 
     #[cfg(windows)]
     {

@@ -3,6 +3,7 @@ mod app;
 mod assets;
 mod audio;
 mod bubble;
+mod bubble_lines;
 mod config;
 mod logging;
 mod particles;
@@ -10,6 +11,7 @@ mod pet;
 mod platform;
 mod render;
 mod single_instance;
+mod species;
 mod tray;
 
 use std::rc::Rc;
@@ -25,6 +27,7 @@ use crate::platform::windows::LayeredWindow;
 use crate::render::CpuRenderer;
 #[cfg(feature = "gpu")]
 use crate::render::GpuRenderer;
+use crate::species::PetKind;
 use crate::tray::Tray;
 use tray_icon::menu::MenuEvent;
 use winit::window::Window;
@@ -54,6 +57,7 @@ struct App {
     particles: Particles,
     canvas: Vec<u8>,
     sheet: Option<Rc<PetSheet>>,
+    pet_kind: PetKind,
     last_zzz: Instant,
     last_particles_active: bool,
     sprite_size: (u32, u32),

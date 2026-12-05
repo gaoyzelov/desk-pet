@@ -77,23 +77,6 @@ impl Animator {
     }
 }
 
-// Last tick 64x64 cat rows (see assets/CREDITS.md).
-pub const IDLE: Clip = Clip::new(19, 5, 7.0, true); // tail wag, sit front
-// The art's row 4 faces left and row 5 faces right, the opposite of their titles.
-// This swap is intentional: the cat moonwalks. Flip these two rows to make it walk normally.
-pub const WALK_RIGHT: Clip = Clip::new(4, 6, 10.0, true);
-pub const WALK_LEFT: Clip = Clip::new(5, 6, 10.0, true);
-pub const SLEEP_LEFT: Clip = Clip::new(44, 2, 2.0, true);
-pub const SLEEP_RIGHT: Clip = Clip::new(45, 2, 2.0, true);
-pub const JUMP_RIGHT: Clip = Clip::new(64, 5, 10.0, true);
-pub const JUMP_LEFT: Clip = Clip::new(63, 5, 10.0, true);
-pub const DRAG: Clip = Clip::new(65, 4, 8.0, true); // on hind legs
-pub const LAND: Clip = Clip::new(62, 3, 12.0, false);
-pub const HISS: Clip = Clip::new(60, 3, 8.0, false);
-pub const YAWN: Clip = Clip::new(43, 7, 8.0, false);
-pub const MEOW: Clip = Clip::new(14, 3, 6.0, false);
-pub const SCRATCH: Clip = Clip::new(17, 8, 12.0, false);
-
 #[cfg(test)]
 mod tests {
     use super::*;

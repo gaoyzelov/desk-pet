@@ -1,0 +1,8 @@
+Gum Bot sprites
+Author: GrafxKid
+Source: https://opengameart.org/content/gum-bot-sprites
+License: CC0 1.0 Universal (public domain dedication)
+
+Only the blue version is fully animated; the red, green and pink versions in
+the original sheet are recolor bases. sprites.png is a transparent, mirrored
+copy generated from source.png by tools/prepare_assets.ps1.

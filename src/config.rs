@@ -7,6 +7,7 @@ use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 
 use crate::logging;
+use crate::species::PetKind;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -18,6 +19,7 @@ pub struct Config {
     pub onboarded: bool,
     pub scale: u32,
     pub base_dpi: u32,
+    pub pet: PetKind,
     pub last_x: Option<i32>,
     pub last_y: Option<i32>,
 }
@@ -32,6 +34,7 @@ impl Default for Config {
             onboarded: false,
             scale: 4,
             base_dpi: 0,
+            pet: PetKind::GumBot,
             last_x: None,
             last_y: None,
         }
@@ -158,6 +161,7 @@ mod tests {
             onboarded: true,
             scale: 5,
             base_dpi: 168,
+            pet: PetKind::Mimic,
             last_x: Some(100),
             last_y: Some(200),
         }
@@ -175,6 +179,7 @@ mod tests {
         assert!(parsed.onboarded);
         assert_eq!(parsed.scale, 5);
         assert_eq!(parsed.base_dpi, 168);
+        assert_eq!(parsed.pet, PetKind::Mimic);
         assert_eq!(parsed.last_x, Some(100));
         assert_eq!(parsed.last_y, Some(200));
     }
@@ -189,6 +194,7 @@ mod tests {
         assert!(!parsed.onboarded);
         assert_eq!(parsed.scale, 4);
         assert_eq!(parsed.base_dpi, 0);
+        assert_eq!(parsed.pet, PetKind::GumBot);
         assert_eq!(parsed.last_x, None);
     }
 

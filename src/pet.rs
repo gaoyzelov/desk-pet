@@ -1,7 +1,8 @@
-use crate::anim::{self, Animator, Clip};
+use crate::anim::{Animator, Clip};
 use crate::audio::Sound;
 use crate::bubble::BubbleKind;
 use crate::platform::windows::system::WorkArea;
+use crate::species::{PetAnimations, PetKind};
 
 const WALK_SPEED: f32 = 70.0;
 const GRAVITY: f32 = 1600.0;
@@ -43,6 +44,7 @@ pub struct Pet {
     pub vx: f32,
     pub vy: f32,
     pub anim: Animator,
+    anims: PetAnimations,
     state: State,
     half_width: f32,
     facing_right: bool,
@@ -64,13 +66,15 @@ pub struct Pet {
 }
 
 impl Pet {
-    pub fn new(work: WorkArea, half_width: f32) -> Self {
+    pub fn new(work: WorkArea, half_width: f32, kind: PetKind) -> Self {
+        let anims = kind.animations();
         Self {
             x: work.center_x(),
             y: work.bottom as f32,
             vx: 0.0,
             vy: 0.0,
-            anim: Animator::new(anim::IDLE),
+            anim: Animator::new(anims.idle),
+            anims,
             state: State::Idle { next: 2.5 },
             half_width,
             facing_right: true,
@@ -132,6 +136,15 @@ impl Pet {
 
     pub fn set_half_width(&mut self, half_width: f32) {
         self.half_width = half_width;
+    }
+
+    pub fn set_profile(&mut self, kind: PetKind) {
+        self.anims = kind.animations();
+        self.state = State::Idle { next: 1.2 };
+        self.anim.set(self.anims.idle);
+        self.bubble_request = None;
+        self.sound_request = None;
+        self.click_streak = 0;
     }
 
     pub fn recall(&mut self, work: WorkArea) {
@@ -216,9 +229,9 @@ impl Pet {
                 self.x += direction * step;
                 self.facing_right = direction > 0.0;
                 let clip = if self.facing_right {
-                    anim::WALK_RIGHT
+                    self.anims.walk_right
                 } else {
-                    anim::WALK_LEFT
+                    self.anims.walk_left
                 };
                 if self.anim.clip.row != clip.row {
                     self.anim.set(clip);
@@ -233,7 +246,7 @@ impl Pet {
                 {
                     self.last_engaged = self.clock;
                     self.wake_grace_until = self.clock + WAKE_GRACE_SECS;
-                    self.enter_react(anim::YAWN);
+                    self.enter_react(self.anims.yawn, Sound::Yawn);
                     return;
                 }
                 self.y = work.bottom as f32;
@@ -299,7 +312,7 @@ impl Pet {
                     self.y = work.bottom as f32;
                     self.vx = 0.0;
                     self.vy = 0.0;
-                    self.anim.set(anim::LAND);
+                    self.anim.set(self.anims.land);
                     self.sound_request = Some(Sound::Land);
                     State::Land { timer: 0.22 }
                 } else {
@@ -343,7 +356,7 @@ impl Pet {
         self.wake_grace_until = self.clock + WAKE_GRACE_SECS;
 
         if matches!(&self.state, State::Sleep) {
-            self.enter_react(anim::YAWN);
+            self.enter_react(self.anims.yawn, Sound::Yawn);
             return false;
         }
         if matches!(&self.state, State::Drag { .. }) {
@@ -359,7 +372,7 @@ impl Pet {
         };
         self.drag_vx = 0.0;
         self.drag_vy = 0.0;
-        self.anim.set(anim::DRAG);
+        self.anim.set(self.anims.drag);
         true
     }
 
@@ -385,10 +398,10 @@ impl Pet {
                 return;
             }
 
-            let (clip, kind) = if self.click_streak >= 3 {
-                (anim::HISS, BubbleKind::Angry)
+            let (clip, sound, kind) = if self.click_streak >= 3 {
+                (self.anims.hiss, Sound::Hiss, BubbleKind::Angry)
             } else if self.click_streak == 2 {
-                (anim::SCRATCH, BubbleKind::Poke)
+                (self.anims.scratch, Sound::Scratch, BubbleKind::Poke)
             } else {
                 let roll = fastrand::f32();
                 let kind = if roll < 0.4 {
@@ -400,17 +413,18 @@ impl Pet {
                 } else {
                     BubbleKind::Idle
                 };
-                (self.random_idle_react(), kind)
+                let (clip, sound) = self.random_idle_react();
+                (clip, sound, kind)
             };
             self.bubble_request = Some(kind);
-            self.enter_react(clip);
+            self.enter_react(clip, sound);
         } else {
             self.vx = self.drag_vx.clamp(-900.0, 900.0);
             self.vy = self.drag_vy.clamp(-800.0, 800.0);
             let clip = if self.vx >= 0.0 {
-                anim::JUMP_RIGHT
+                self.anims.jump_right
             } else {
-                anim::JUMP_LEFT
+                self.anims.jump_left
             };
             self.anim.set(clip);
             self.bubble_request = Some(BubbleKind::Fall);
@@ -424,7 +438,8 @@ impl Pet {
         if roll < 0.55 {
             self.enter_walk(work, cursor);
         } else if roll < 0.72 {
-            self.enter_react(self.random_idle_react());
+            let (clip, sound) = self.random_idle_react();
+            self.enter_react(clip, sound);
             self.request_idle_bubble();
         } else if roll < 0.76 {
             self.enter_dead();
@@ -448,16 +463,16 @@ impl Pet {
         }
     }
 
-    fn random_idle_react(&self) -> Clip {
+    fn random_idle_react(&self) -> (Clip, Sound) {
         let roll = fastrand::f32();
         if roll < 0.35 {
-            anim::MEOW
+            (self.anims.meow, Sound::Meow)
         } else if roll < 0.65 {
-            anim::YAWN
+            (self.anims.yawn, Sound::Yawn)
         } else if roll < 0.85 {
-            anim::SCRATCH
+            (self.anims.scratch, Sound::Scratch)
         } else {
-            anim::HISS
+            (self.anims.hiss, Sound::Hiss)
         }
     }
 
@@ -465,7 +480,7 @@ impl Pet {
         self.state = State::Idle {
             next: min + fastrand::f32() * (max - min),
         };
-        self.anim.set(anim::IDLE);
+        self.anim.set(self.anims.idle);
     }
 
     fn enter_walk(&mut self, work: WorkArea, cursor: Option<(f32, f32)>) {
@@ -488,14 +503,13 @@ impl Pet {
 
         self.facing_right = target_x > self.x;
         self.anim.set(if self.facing_right {
-            anim::WALK_RIGHT
+            self.anims.walk_right
         } else {
-            anim::WALK_LEFT
+            self.anims.walk_left
         });
         self.state = State::Walk { target_x };
 
-        // All walks currently moonwalk because the art rows are intentionally
-        // swapped; show the signature line on a cooldown.
+        // Each pet has its own walking quirk; show its signature line on a cooldown.
         if self.clock - self.last_walk_bubble_at >= 12.0 {
             self.bubble_request = Some(BubbleKind::Moonwalk);
             self.last_walk_bubble_at = self.clock;
@@ -505,11 +519,7 @@ impl Pet {
     fn enter_dead(&mut self) {
         self.bubble_request = Some(BubbleKind::Dead);
         self.sound_request = Some(Sound::Land);
-        self.anim.set(if self.facing_right {
-            anim::SLEEP_RIGHT
-        } else {
-            anim::SLEEP_LEFT
-        });
+        self.anim.set(self.anims.dead);
         self.state = State::Dead { timer: 2.8 };
     }
 
@@ -517,25 +527,14 @@ impl Pet {
         self.bubble_request = Some(BubbleKind::Sleep);
         self.sound_request = Some(Sound::Sleep);
         self.anim.set(if self.facing_right {
-            anim::SLEEP_RIGHT
+            self.anims.sleep_right
         } else {
-            anim::SLEEP_LEFT
+            self.anims.sleep_left
         });
         self.state = State::Sleep;
     }
 
-    fn enter_react(&mut self, clip: Clip) {
-        let sound = if clip.row == anim::HISS.row {
-            Sound::Hiss
-        } else if clip.row == anim::YAWN.row {
-            Sound::Yawn
-        } else if clip.row == anim::MEOW.row {
-            Sound::Meow
-        } else if clip.row == anim::SCRATCH.row {
-            Sound::Scratch
-        } else {
-            Sound::Speak
-        };
+    fn enter_react(&mut self, clip: Clip, sound: Sound) {
         self.sound_request = Some(sound);
         self.anim.set(clip);
         self.state = State::React;
@@ -582,7 +581,7 @@ mod tests {
     #[test]
     fn neglected_pet_takes_a_nap() {
         let work = work_area();
-        let mut pet = Pet::new(work, 80.0);
+        let mut pet = Pet::new(work, 80.0, PetKind::GumBot);
         pet.nap_after_secs = 0.0;
         pet.update(0.016, work, None, 0.0);
         assert!(pet.is_sleeping());
@@ -591,7 +590,7 @@ mod tests {
     #[test]
     fn near_cursor_wakes_sleeping_pet_without_dragging() {
         let work = work_area();
-        let mut pet = Pet::new(work, 80.0);
+        let mut pet = Pet::new(work, 80.0, PetKind::GumBot);
         pet.nap_after_secs = 0.0;
         pet.update(0.016, work, None, 0.0);
         assert!(pet.is_sleeping());
@@ -605,7 +604,7 @@ mod tests {
     #[test]
     fn sleeping_pet_is_not_draggable() {
         let work = work_area();
-        let mut pet = Pet::new(work, 80.0);
+        let mut pet = Pet::new(work, 80.0, PetKind::GumBot);
         pet.nap_after_secs = 0.0;
         pet.update(0.016, work, None, 0.0);
         assert!(pet.is_sleeping());
@@ -619,7 +618,7 @@ mod tests {
     #[test]
     fn four_pokes_trigger_play_dead() {
         let work = work_area();
-        let mut pet = Pet::new(work, 80.0);
+        let mut pet = Pet::new(work, 80.0, PetKind::GumBot);
         for _ in 0..4 {
             assert!(pet.on_pointer_down((pet.x, pet.y)));
             pet.on_pointer_up();
@@ -631,7 +630,7 @@ mod tests {
     #[test]
     fn drag_release_flies_and_lands() {
         let work = work_area();
-        let mut pet = Pet::new(work, 80.0);
+        let mut pet = Pet::new(work, 80.0, PetKind::GumBot);
         let start = (pet.x, pet.y);
         assert!(pet.on_pointer_down(start));
         pet.update(0.016, work, Some((start.0 + 30.0, start.1 - 40.0)), 0.0);
@@ -648,7 +647,7 @@ mod tests {
     #[test]
     fn recall_centers_pet_on_primary_work_area() {
         let work = work_area();
-        let mut pet = Pet::new(work, 80.0);
+        let mut pet = Pet::new(work, 80.0, PetKind::GumBot);
         pet.x = 0.0;
         pet.recall(work);
         assert_eq!(pet.x, work.center_x());

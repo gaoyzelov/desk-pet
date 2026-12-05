@@ -4,6 +4,7 @@ use tray_icon::menu::{CheckMenuItem, Menu, MenuId, MenuItem, PredefinedMenuItem}
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 use crate::assets::PetSheet;
+use crate::species::PetKind;
 
 #[derive(Copy, Clone, Debug)]
 pub struct TrayState {
@@ -14,6 +15,7 @@ pub struct TrayState {
     pub quiet: bool,
     pub always_on_top: bool,
     pub autostart: bool,
+    pub pet: PetKind,
     pub status: &'static str,
 }
 
@@ -21,6 +23,7 @@ pub struct TrayState {
 pub enum TrayAction {
     ToggleVisible,
     CycleSize,
+    CyclePet,
     ToggleSound,
     CycleVolume,
     ToggleQuiet,
@@ -35,6 +38,7 @@ pub enum TrayAction {
 struct TrayIds {
     visible_tray: MenuId,
     size_tray: MenuId,
+    pet_tray: MenuId,
     sound_tray: MenuId,
     volume_tray: MenuId,
     quiet_tray: MenuId,
@@ -46,6 +50,7 @@ struct TrayIds {
     quit_tray: MenuId,
     visible_ctx: MenuId,
     size_ctx: MenuId,
+    pet_ctx: MenuId,
     sound_ctx: MenuId,
     volume_ctx: MenuId,
     quiet_ctx: MenuId,
@@ -61,6 +66,7 @@ pub struct Tray {
     icon: TrayIcon,
     tray_visible: CheckMenuItem,
     tray_size: MenuItem,
+    tray_pet: MenuItem,
     tray_sound: CheckMenuItem,
     tray_volume: MenuItem,
     tray_quiet: CheckMenuItem,
@@ -68,6 +74,7 @@ pub struct Tray {
     tray_autostart: CheckMenuItem,
     ctx_visible: MenuItem,
     ctx_size: MenuItem,
+    ctx_pet: MenuItem,
     ctx_sound: CheckMenuItem,
     ctx_volume: MenuItem,
     ctx_quiet: CheckMenuItem,
@@ -82,6 +89,7 @@ impl Tray {
         let tray_menu = Menu::new();
         let tray_visible = CheckMenuItem::new("显示宠物", true, state.visible, None);
         let tray_size = MenuItem::new(size_label(state.scale), true, None);
+        let tray_pet = MenuItem::new(pet_label(state.pet), true, None);
         let tray_sound = CheckMenuItem::new("音效", true, state.sound, None);
         let tray_volume = MenuItem::new(volume_label(state.volume), true, None);
         let tray_quiet = CheckMenuItem::new("闭嘴模式", true, state.quiet, None);
@@ -97,6 +105,7 @@ impl Tray {
             .append(&tray_visible)
             .context("tray visible item")?;
         tray_menu.append(&tray_size).context("tray size item")?;
+        tray_menu.append(&tray_pet).context("tray pet item")?;
         tray_menu.append(&tray_sound).context("tray sound item")?;
         tray_menu.append(&tray_volume).context("tray volume item")?;
         tray_menu.append(&tray_quiet).context("tray quiet item")?;
@@ -122,6 +131,7 @@ impl Tray {
             None,
         );
         let ctx_size = MenuItem::new(size_label(state.scale), true, None);
+        let ctx_pet = MenuItem::new(pet_label(state.pet), true, None);
         let ctx_sound = CheckMenuItem::new("音效", true, state.sound, None);
         let ctx_volume = MenuItem::new(volume_label(state.volume), true, None);
         let ctx_quiet = CheckMenuItem::new("闭嘴模式", true, state.quiet, None);
@@ -137,6 +147,7 @@ impl Tray {
             .append(&ctx_visible)
             .context("context visible item")?;
         context.append(&ctx_size).context("context size item")?;
+        context.append(&ctx_pet).context("context pet item")?;
         context.append(&ctx_sound).context("context sound item")?;
         context.append(&ctx_volume).context("context volume item")?;
         context.append(&ctx_quiet).context("context quiet item")?;
@@ -158,6 +169,7 @@ impl Tray {
         let ids = TrayIds {
             visible_tray: tray_visible.id().clone(),
             size_tray: tray_size.id().clone(),
+            pet_tray: tray_pet.id().clone(),
             sound_tray: tray_sound.id().clone(),
             volume_tray: tray_volume.id().clone(),
             quiet_tray: tray_quiet.id().clone(),
@@ -169,6 +181,7 @@ impl Tray {
             quit_tray: quit_tray.id().clone(),
             visible_ctx: ctx_visible.id().clone(),
             size_ctx: ctx_size.id().clone(),
+            pet_ctx: ctx_pet.id().clone(),
             sound_ctx: ctx_sound.id().clone(),
             volume_ctx: ctx_volume.id().clone(),
             quiet_ctx: ctx_quiet.id().clone(),
@@ -193,6 +206,7 @@ impl Tray {
             icon,
             tray_visible,
             tray_size,
+            tray_pet,
             tray_sound,
             tray_volume,
             tray_quiet,
@@ -200,6 +214,7 @@ impl Tray {
             tray_autostart,
             ctx_visible,
             ctx_size,
+            ctx_pet,
             ctx_sound,
             ctx_volume,
             ctx_quiet,
@@ -215,6 +230,8 @@ impl Tray {
             Some(TrayAction::ToggleVisible)
         } else if id == &self.ids.size_tray || id == &self.ids.size_ctx {
             Some(TrayAction::CycleSize)
+        } else if id == &self.ids.pet_tray || id == &self.ids.pet_ctx {
+            Some(TrayAction::CyclePet)
         } else if id == &self.ids.sound_tray || id == &self.ids.sound_ctx {
             Some(TrayAction::ToggleSound)
         } else if id == &self.ids.volume_tray || id == &self.ids.volume_ctx {
@@ -247,6 +264,8 @@ impl Tray {
         });
         self.tray_size.set_text(size_label(state.scale));
         self.ctx_size.set_text(size_label(state.scale));
+        self.tray_pet.set_text(pet_label(state.pet));
+        self.ctx_pet.set_text(pet_label(state.pet));
         self.tray_sound.set_checked(state.sound);
         self.ctx_sound.set_checked(state.sound);
         self.tray_volume.set_text(volume_label(state.volume));
@@ -266,6 +285,12 @@ impl Tray {
         }
     }
 
+    pub fn set_icon(&self, icon: Icon) {
+        if let Err(err) = self.icon.set_icon(Some(icon)) {
+            crate::logging::warn(&format!("failed to update tray icon: {err}"));
+        }
+    }
+
     pub fn show_context_menu(&self, hwnd: isize) {
         unsafe {
             let _ = self.context.show_context_menu_for_hwnd(hwnd, None);
@@ -275,6 +300,10 @@ impl Tray {
 
 fn tooltip_text(status: &str) -> String {
     format!("desk-pet · {status}")
+}
+
+fn pet_label(pet: PetKind) -> String {
+    format!("角色：{}", pet.label())
 }
 
 fn size_label(scale: u32) -> &'static str {
@@ -293,12 +322,12 @@ fn volume_label(volume: u8) -> &'static str {
     }
 }
 
-pub fn icon_from_sheet(sheet: &PetSheet) -> Result<Icon> {
+pub fn icon_from_sheet(sheet: &PetSheet, row: u32) -> Result<Icon> {
     const SIZE: u32 = 32;
     const INNER: u32 = SIZE - 4;
 
     let sx = sheet.crop.x;
-    let sy = sheet.crop.y + 19 * sheet.cell_height;
+    let sy = sheet.crop.y + row * sheet.cell_height;
     let frame = image::imageops::crop_imm(&sheet.rgba, sx, sy, sheet.crop.width, sheet.crop.height)
         .to_image();
     let cat = image::imageops::resize(&frame, INNER, INNER, image::imageops::FilterType::Nearest);

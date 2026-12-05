@@ -16,6 +16,7 @@ use crate::platform::windows::{
 use crate::render::CpuRenderer;
 #[cfg(feature = "gpu")]
 use crate::render::GpuRenderer;
+use crate::species::PetKind;
 use crate::tray::{self, Tray, TrayAction, TrayState};
 use crate::{assets, logging, single_instance};
 use tray_icon::menu::{MenuEvent, MenuId};
@@ -118,6 +119,7 @@ impl Default for App {
             particles: Particles::new(),
             canvas: Vec::new(),
             sheet: None,
+            pet_kind: PetKind::GumBot,
             last_zzz: Instant::now(),
             last_particles_active: false,
             sprite_size: (0, 0),
@@ -213,7 +215,8 @@ impl App {
     fn start(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
         let mut config = Config::load();
         config.scale = config.scale.clamp(3, 5);
-        let sheet = std::rc::Rc::new(assets::load_lasttick64()?);
+        let pet_kind = config.pet;
+        let sheet = std::rc::Rc::new(assets::load_pet(pet_kind)?);
 
         let work = match (config.last_x, config.last_y) {
             (Some(x), Some(y)) => system::work_area_at(x, y),
@@ -228,12 +231,17 @@ impl App {
             config.base_dpi
         };
         let physical_scale = effective_scale(config.scale, current_dpi, base_dpi);
+        let render_factor = pet_kind.render_factor();
         let sprite_size = (
-            sheet.crop.width * physical_scale,
-            sheet.crop.height * physical_scale,
+            (sheet.crop.width as f32 * physical_scale as f32 * render_factor)
+                .round()
+                .max(1.0) as u32,
+            (sheet.crop.height as f32 * physical_scale as f32 * render_factor)
+                .round()
+                .max(1.0) as u32,
         );
 
-        let bubble_bank = BubbleBank::render().context("render speech bubbles")?;
+        let bubble_bank = BubbleBank::render(pet_kind).context("render speech bubbles")?;
         let window_width = sprite_size.0.max(bubble_bank.max_width + 24);
         let window_height = sprite_size.1 + bubble_bank.max_height + 10;
         let window_size = (window_width, window_height);
@@ -266,7 +274,7 @@ impl App {
             set_always_on_top(hwnd, false)?;
         }
 
-        let tray_icon = tray::icon_from_sheet(&sheet).ok();
+        let tray_icon = tray::icon_from_sheet(&sheet, pet_kind.animations().idle.row).ok();
         let renderer = Renderer::new(sprite_size.0, sprite_size.1, std::rc::Rc::clone(&sheet))?;
 
         match autostart::repair_if_stale() {
@@ -285,6 +293,7 @@ impl App {
                 quiet: config.quiet,
                 always_on_top: config.always_on_top,
                 autostart: autostart_enabled,
+                pet: pet_kind,
                 status: "摸鱼中",
             };
             match Tray::new(icon, state) {
@@ -297,7 +306,7 @@ impl App {
         });
 
         let half_width = window_width as f32 * 0.5;
-        let mut pet = Pet::new(work, half_width);
+        let mut pet = Pet::new(work, half_width, pet_kind);
         if let Some(saved_x) = config.last_x {
             let (min_x, max_x) = pet::x_bounds(work, half_width);
             pet.x = (saved_x as f32).clamp(min_x, max_x);
@@ -334,6 +343,7 @@ impl App {
         self.audio = audio;
         self.canvas = canvas;
         self.sheet = Some(sheet);
+        self.pet_kind = pet_kind;
         self.sprite_size = sprite_size;
         self.sprite_offset = sprite_offset;
         self.window_size = window_size;
@@ -493,7 +503,7 @@ impl App {
             if self.sound_enabled
                 && let Some(audio) = self.audio.as_ref()
             {
-                audio.play(sound, self.volume_factor());
+                audio.play(sound, self.volume_factor(), self.pet_kind);
             }
             self.spawn_particles_for_sound(sound);
         }
@@ -635,6 +645,7 @@ impl App {
             quiet: self.quiet,
             always_on_top: self.always_on_top,
             autostart: self.autostart,
+            pet: self.pet_kind,
             status: self.pet_status(),
         }
     }
@@ -730,6 +741,17 @@ impl App {
                     Err(err) => logging::error(&format!("failed to resize pet: {err:#}")),
                 }
             }
+            TrayAction::CyclePet => {
+                let next = self.pet_kind.next();
+                match self.apply_pet_kind(next) {
+                    Ok(()) => {
+                        self.config.pet = next;
+                        self.config.save();
+                        logging::info(&format!("switched pet to {}", next.label()));
+                    }
+                    Err(err) => logging::error(&format!("failed to switch pet: {err:#}")),
+                }
+            }
             TrayAction::ToggleSound => {
                 self.sound_enabled = !self.sound_enabled;
                 self.config.sound = self.sound_enabled;
@@ -737,7 +759,7 @@ impl App {
                 if self.sound_enabled
                     && let Some(audio) = self.audio.as_ref()
                 {
-                    audio.play(Sound::Speak, self.volume_factor());
+                    audio.play(Sound::Speak, self.volume_factor(), self.pet_kind);
                 }
             }
             TrayAction::CycleVolume => {
@@ -746,7 +768,7 @@ impl App {
                 if self.sound_enabled
                     && let Some(audio) = self.audio.as_ref()
                 {
-                    audio.play(Sound::Speak, self.volume_factor());
+                    audio.play(Sound::Speak, self.volume_factor(), self.pet_kind);
                 }
             }
             TrayAction::ToggleQuiet => {
@@ -870,18 +892,53 @@ impl App {
     }
 
     fn apply_physical_scale(&mut self, scale: u32) -> Result<()> {
+        self.rebuild_layout(self.pet_kind, scale)
+    }
+
+    fn apply_pet_kind(&mut self, kind: PetKind) -> Result<()> {
+        let scale = self.current_physical_scale.max(1);
+        self.rebuild_layout(kind, scale)
+    }
+
+    fn rebuild_layout(&mut self, kind: PetKind, scale: u32) -> Result<()> {
         if self.window.is_none() || self.layered.is_none() {
             bail!("pet window is not ready");
         }
         let scale = scale.clamp(1, 10);
-        let Some(sheet) = self.sheet.as_ref().map(std::rc::Rc::clone) else {
-            bail!("pet spritesheet is not ready");
+        let same_kind = kind == self.pet_kind;
+        let sheet = if same_kind {
+            self.sheet
+                .as_ref()
+                .map(std::rc::Rc::clone)
+                .ok_or_else(|| anyhow::anyhow!("pet spritesheet is not ready"))?
+        } else {
+            std::rc::Rc::new(assets::load_pet(kind)?)
         };
-        let sprite_size = (sheet.crop.width * scale, sheet.crop.height * scale);
-        let Some(bank) = self.bubble_bank.as_ref() else {
-            bail!("bubble bank is not ready");
+        let new_bank = if same_kind {
+            None
+        } else {
+            Some(BubbleBank::render(kind).context("render speech bubbles")?)
         };
-        let (bank_width, bank_height) = (bank.max_width, bank.max_height);
+        let (bank_width, bank_height) = match new_bank.as_ref() {
+            Some(bank) => (bank.max_width, bank.max_height),
+            None => {
+                let bank = self
+                    .bubble_bank
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("bubble bank is not ready"))?;
+                (bank.max_width, bank.max_height)
+            }
+        };
+
+        let render_factor = kind.render_factor();
+        let sprite_size = (
+            (sheet.crop.width as f32 * scale as f32 * render_factor)
+                .round()
+                .max(1.0) as u32,
+            (sheet.crop.height as f32 * scale as f32 * render_factor)
+                .round()
+                .max(1.0) as u32,
+        );
         let window_width = sprite_size.0.max(bank_width + 24);
         let window_height = sprite_size.1 + bank_height + 10;
         let window_size = (window_width, window_height);
@@ -891,7 +948,7 @@ impl App {
         );
 
         // Build the new renderer first: if this fails, the old layout is untouched.
-        let renderer = Renderer::new(sprite_size.0, sprite_size.1, sheet)?;
+        let renderer = Renderer::new(sprite_size.0, sprite_size.1, std::rc::Rc::clone(&sheet))?;
 
         if let Some(layered) = self.layered.as_mut() {
             // LayeredWindow::resize leaves the previous DIB in place on failure.
@@ -902,10 +959,33 @@ impl App {
         }
 
         self.renderer = Some(renderer);
+        self.sheet = Some(std::rc::Rc::clone(&sheet));
+        if let Some(bank) = new_bank {
+            self.bubble_bank = Some(bank);
+        }
         self.sprite_size = sprite_size;
         self.sprite_offset = sprite_offset;
         self.window_size = window_size;
         self.current_physical_scale = scale;
+        self.pet_kind = kind;
+
+        if !same_kind {
+            if let Some(pet) = self.pet.as_mut() {
+                pet.set_profile(kind);
+            }
+            self.active_bubble = None;
+            self.bubble_until = None;
+            self.bubble_hold_until = None;
+            self.particles.clear();
+            if let Some(tray) = self.tray.as_ref() {
+                match tray::icon_from_sheet(&sheet, kind.animations().idle.row) {
+                    Ok(icon) => tray.set_icon(icon),
+                    Err(err) => {
+                        logging::warn(&format!("failed to update tray icon: {err:#}"));
+                    }
+                }
+            }
+        }
 
         if let Some(pet) = self.pet.as_mut() {
             let half = window_width as f32 * 0.5;
@@ -981,7 +1061,7 @@ impl App {
             )
             && let Some(audio) = self.audio.as_ref()
         {
-            audio.play(Sound::Speak, self.volume_factor());
+            audio.play(Sound::Speak, self.volume_factor(), self.pet_kind);
         }
         true
     }
@@ -1123,7 +1203,7 @@ fn bubble_alpha_hit(
 #[cfg(windows)]
 fn show_about_box() {
     let message = format!(
-        "desk-pet {}\n\n一只倒着走的黑色像素猫。\n\n素材：Last tick 64x64 Pixel Cats（免费/可商用，不可单独再分发）\n字体：Smiley Sans / 得意黑（SIL OFL 1.1）\n音效：运行时程序化合成\n\n右键或托盘菜单可以调整我。",
+        "desk-pet {}\n\n一台成精的小电视，或一只宝箱怪。\n可以随时在托盘菜单里换角色。\n\n角色素材：Gum Bot（GrafxKid） / Mimic（LuizMelo），均为 CC0\n字体：Smiley Sans / 得意黑（SIL OFL 1.1）\n音效：每个角色独立程序化合成\n\n右键或托盘菜单可以调整我。",
         env!("CARGO_PKG_VERSION")
     );
     let text: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
