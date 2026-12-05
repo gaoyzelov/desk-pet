@@ -2,6 +2,10 @@
 
 ## [0.1.2] - 2026-12-05
 
+### Removed
+
+- Optional wgpu/GPU renderer and the `gpu` Cargo feature; desk-pet is CPU-only from 0.1.2.
+
 ### Changed
 
 - Mimic sheet is cropped to the 96x64 character viewport (decoded memory ~15.9 MiB -> ~4.6 MiB).
@@ -28,7 +32,7 @@
 - Gum Bot, Mimic, and Last Tick selectable pets with per-pet speech and synthesized voices.
 - Single-instance recall when the exe is launched again.
 - Tray pet submenu, size/volume submenus, pet-aware tooltip, and redesigned app icon.
-- Windows CI for CPU/GPU format, lint, test, and release builds.
+- Windows CI for format, lint, test, and release builds.
 - Project notices, contribution/security docs, and README preview.
 
 ### Changed

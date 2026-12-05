@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 
-use crate::{App, AppEvent, Renderer};
+use crate::{App, AppEvent};
 
 use crate::audio::{Audio, Sound};
 use crate::bubble::{BubbleBank, BubbleImage, BubbleKind};
@@ -14,8 +14,6 @@ use crate::platform::windows::{
     LayeredWindow, autostart, hwnd_from_window, set_always_on_top, system,
 };
 use crate::render::CpuRenderer;
-#[cfg(feature = "gpu")]
-use crate::render::GpuRenderer;
 use crate::species::PetKind;
 use crate::tray::{self, Tray, TrayAction, TrayState};
 use crate::{assets, logging, single_instance};
@@ -74,50 +72,6 @@ fn run_inner() -> Result<()> {
     let mut app = App::default();
     event_loop.run_app(&mut app)?;
     Ok(())
-}
-
-impl Renderer {
-    fn new(width: u32, height: u32, sheet: std::rc::Rc<assets::PetSheet>) -> Result<Self> {
-        #[cfg(feature = "gpu")]
-        {
-            if gpu_requested() {
-                return Ok(Self::Gpu(GpuRenderer::new(width, height, &sheet)?));
-            }
-        }
-        #[cfg(not(feature = "gpu"))]
-        {
-            let _ = gpu_requested();
-        }
-        Ok(Self::Cpu(CpuRenderer::new(width, height, sheet)?))
-    }
-
-    fn render_frame(&self, column: u32, row: u32) -> Result<std::rc::Rc<[u8]>> {
-        match self {
-            Self::Cpu(renderer) => renderer.render_frame(column, row),
-            #[cfg(feature = "gpu")]
-            Self::Gpu(renderer) => Ok(renderer.render_frame(column, row)?.into()),
-        }
-    }
-}
-
-fn gpu_requested() -> bool {
-    let requested = std::env::var("DESK_PET_RENDER").as_deref() == Ok("gpu");
-    #[cfg(feature = "gpu")]
-    {
-        requested
-    }
-    #[cfg(not(feature = "gpu"))]
-    {
-        static WARNED: std::sync::Once = std::sync::Once::new();
-        if requested {
-            WARNED.call_once(|| {
-                logging::warn(
-                    "DESK_PET_RENDER=gpu ignored: this build has no `gpu` feature; using CPU",
-                );
-            });
-        }
-        false
-    }
 }
 
 impl Default for App {
@@ -307,7 +261,7 @@ impl App {
                     None
                 }
             };
-        let renderer = Renderer::new(sprite_size.0, sprite_size.1, std::rc::Rc::clone(&sheet))?;
+        let renderer = CpuRenderer::new(sprite_size.0, sprite_size.1, std::rc::Rc::clone(&sheet))?;
 
         match autostart::repair_if_stale() {
             Ok(true) => logging::info("repaired stale autostart path"),
@@ -1003,7 +957,7 @@ impl App {
         );
 
         // Build the new renderer first: if this fails, the old layout is untouched.
-        let renderer = Renderer::new(sprite_size.0, sprite_size.1, std::rc::Rc::clone(&sheet))?;
+        let renderer = CpuRenderer::new(sprite_size.0, sprite_size.1, std::rc::Rc::clone(&sheet))?;
 
         if let Some(layered) = self.layered.as_mut() {
             // LayeredWindow::resize leaves the previous DIB in place on failure.

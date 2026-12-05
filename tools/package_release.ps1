@@ -1,7 +1,3 @@
-param(
-    [switch]$Gpu
-)
-
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
 Push-Location $Root
@@ -10,18 +6,12 @@ try {
     $version = [regex]::Match($cargo, '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
     if (-not $version) { throw 'could not read package version from Cargo.toml' }
 
-    $features = if ($Gpu) { '--features gpu' } else { '' }
-    $label = if ($Gpu) { 'gpu' } else { 'cpu' }
     $exe = Join-Path $Root 'target/release/desk-pet.exe'
     $dist = Join-Path $Root 'dist'
-    $stage = Join-Path $dist "desk-pet-v$version-windows-x64-$label"
+    $stage = Join-Path $dist "desk-pet-v$version-windows-x64"
     $zip = "$stage.zip"
 
-    if ($features) {
-        cargo build --release --locked --features gpu
-    } else {
-        cargo build --release --locked
-    }
+    cargo build --release --locked
     if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
     if (-not (Test-Path $exe)) { throw "missing $exe" }
 

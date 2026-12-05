@@ -8,29 +8,23 @@ authors = ["gaozelov"]
 repository = "https://github.com/gaoyzelov/desk-pet"
 homepage = "https://github.com/gaoyzelov/desk-pet"
 readme = "README.md"
-keywords = ["desktop-pet", "windows", "winit", "wgpu", "tray-icon"]
+keywords = ["desktop-pet", "windows", "winit", "tray-icon"]
 categories = ["gui", "games"]
 publish = false
 license = "Apache-2.0"
 
-[features]
-gpu = ["dep:bytemuck", "dep:pollster", "dep:wgpu"]
-
 [dependencies]
 anyhow = "1"
-bytemuck = { version = "1", features = ["derive"], optional = true }
 cosmic-text = "0.19"
 directories = "6"
 fastrand = "2.5.0"
 image = { version = "0.25.10", default-features = false, features = ["png", "webp"] }
 muda = "0.22"
-pollster = { version = "1.0.3", optional = true }
 raw-window-handle = "0.6"
 rodio = "0.23"
 serde = { version = "1", features = ["derive"] }
 toml = "1.2.3"
 tray-icon = "0.28"
-wgpu = { version = "31.0.1", optional = true }
 winit = "0.30.13"
 winreg = "0.56.0"
 

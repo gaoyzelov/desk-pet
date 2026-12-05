@@ -29,6 +29,7 @@ desk-pet 是一个常驻桌面的像素宠物。它没有任务栏图标，透�
 ## 功能特性
 
 - 透明、置顶、无任务栏图标的桌面宠物窗口（分层窗口 + `UpdateLayeredWindow`）
+- 纯 CPU 软件渲染，无额外显存占用
 - 三只可切换宠物，每只有独立动画、中文/符号台词和程序化音色
 - 待机、走路、睡觉、拖拽、甩飞、落地、反应等行为
 - 连续戳第 4 下（或随机摆烂）触发**碰瓷装死**，过几秒自己爬起来
@@ -70,9 +71,6 @@ desk-pet 是一个常驻桌面的像素宠物。它没有任务栏图标，透�
 git clone https://github.com/gaoyzelov/desk-pet.git
 cd desk-pet
 cargo run --release --locked
-
-# 可选：wgpu 渲染（显存占用明显更高）
-cargo run --release --locked --features gpu
 ```
 
 产物：`target\release\desk-pet.exe`。仓库自带运行所需素材，克隆后无需额外下载。
@@ -130,8 +128,6 @@ last_y = 1716
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `DESK_PET_RENDER=gpu` | CPU | 使用 wgpu 渲染；需要 `--features gpu`，否则忽略并记录日志 |
-| `DESK_PET_BACKEND` | DX12 + Vulkan | GPU 后端：`dx12` / `vulkan` / `gl` |
 | `DESK_PET_SLEEP_SECS` | `300` | 系统空闲进入深度睡眠的阈值 |
 | `DESK_PET_NAP_SECS` | `180` | 宠物自身闲置午睡的阈值 |
 
@@ -146,7 +142,7 @@ main.rs → desk_pet::run() → app.rs 事件循环
                               ├─ bubble.rs / bubble_lines.rs 气泡排版与台词
                               ├─ particles.rs 粒子
                               ├─ audio.rs 程序化音效
-                              ├─ render/ CPU 默认 + 可选 wgpu
+                              ├─ render/ CPU 软件渲染
                               ├─ tray.rs 托盘/右键菜单与图标
                               ├─ config.rs / logging.rs
                               ├─ single_instance.rs 单实例与二次启动召回
@@ -162,7 +158,7 @@ main.rs → desk_pet::run() → app.rs 事件循环
 | `src/species.rs` | 三只宠物及各自动画剪辑 |
 | `src/assets.rs` | 精灵表解码、裁剪、行/列校验 |
 | `src/bubble.rs` / `src/bubble_lines.rs` | 气泡渲染与按角色分组的台词池 |
-| `src/render/cpu.rs` / `gpu.rs` | 软件渲染（默认）与可选 wgpu |
+| `src/render/cpu.rs` | CPU 软件渲染 |
 | `src/platform/windows/` | 分层窗口、工作区/光标/DPI、开机自启 |
 | `src/tray.rs` | 托盘/右键菜单、角色子菜单、动态图标 |
 | `src/config.rs` / `src/logging.rs` | 配置原子读写、日志/崩溃记录 |
@@ -174,12 +170,10 @@ main.rs → desk_pet::run() → app.rs 事件循环
 cargo fmt --all -- --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
-cargo test --locked --features gpu
 cargo build --release --locked
-cargo build --release --locked --features gpu
 ```
 
-CI 在 Windows runner 上运行 CPU/GPU 两条线的 fmt、clippy、test 和 release build，
+CI 在 Windows runner 上运行 fmt、clippy、test 和 release build，
 见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)。
 
 素材生成脚本：
@@ -187,7 +181,7 @@ CI 在 Windows runner 上运行 CPU/GPU 两条线的 fmt、clippy、test 和 rel
 - `tools/prepare_assets.ps1`：生成 Gum Bot / Mimic 透明图集，以及由 Last Tick 原图裁剪的紧凑图集
 - `tools/build_exe_icon.ps1`：生成多分辨率 exe 图标
 - `tools/build_readme_preview.ps1`：生成 README 预览图
-- `tools/package_release.ps1`：构建并打包完整 release zip（`-Gpu` 可选 GPU 版）
+- `tools/package_release.ps1`：构建并打包完整 release zip
 
 测试覆盖配置往返/原子保存/损坏备份、日志轮转、行为状态机、窄工作区、气泡选择/命中、
 音效有限性、动画剪辑边界、单实例路径等；GUI 集成、多显示器 DPI 和长时间浸泡仍需手动验收。
@@ -259,7 +253,7 @@ Last Tick 黑猫素材按仓库所有者要求保留并接入角色选择；若�
 - Mimic：LuizMelo
 - Last Tick 黑猫：Last tick
 - 字体：atelierAnchor / Smiley Sans
-- Rust 生态：`winit`、`wgpu`、`cosmic-text`、`rodio`、`tray-icon`、`muda`
+- Rust 生态：`winit`、`cosmic-text`、`rodio`、`tray-icon`、`muda`
 
 ## 许可证
 

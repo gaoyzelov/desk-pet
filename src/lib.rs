@@ -26,8 +26,6 @@ use crate::particles::Particles;
 use crate::pet::Pet;
 use crate::platform::windows::LayeredWindow;
 use crate::render::CpuRenderer;
-#[cfg(feature = "gpu")]
-use crate::render::GpuRenderer;
 use crate::species::PetKind;
 use crate::tray::Tray;
 use tray_icon::menu::MenuEvent;
@@ -40,16 +38,10 @@ enum AppEvent {
     Recall,
 }
 
-enum Renderer {
-    Cpu(CpuRenderer),
-    #[cfg(feature = "gpu")]
-    Gpu(GpuRenderer),
-}
-
 struct App {
     window: Option<Window>,
     layered: Option<LayeredWindow>,
-    renderer: Option<Renderer>,
+    renderer: Option<CpuRenderer>,
     pet: Option<Pet>,
     bubble_bank: Option<Rc<BubbleBank>>,
     active_bubble: Option<usize>,

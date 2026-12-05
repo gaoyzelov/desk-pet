@@ -30,20 +30,11 @@ jobs:
       - name: Format
         run: cargo fmt --all -- --check
 
-      - name: Clippy (CPU)
+      - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
 
-      - name: Test (CPU)
+      - name: Test
         run: cargo test --locked
 
-      - name: Build release (CPU)
+      - name: Build release
         run: cargo build --release --locked
-
-      - name: Clippy (GPU)
-        run: cargo clippy --all-targets --locked --features gpu -- -D warnings
-
-      - name: Test (GPU)
-        run: cargo test --locked --features gpu
-
-      - name: Build release (GPU)
-        run: cargo build --release --locked --features gpu
