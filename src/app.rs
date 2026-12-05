@@ -274,7 +274,8 @@ impl App {
             set_always_on_top(hwnd, false)?;
         }
 
-        let tray_icon = tray::icon_from_sheet(&sheet, pet_kind.animations().idle.row).ok();
+        let tray_icon =
+            tray::icon_from_sheet(&sheet, pet_kind.animations().idle.row, pet_kind).ok();
         let renderer = Renderer::new(sprite_size.0, sprite_size.1, std::rc::Rc::clone(&sheet))?;
 
         match autostart::repair_if_stale() {
@@ -978,7 +979,7 @@ impl App {
             self.bubble_hold_until = None;
             self.particles.clear();
             if let Some(tray) = self.tray.as_ref() {
-                match tray::icon_from_sheet(&sheet, kind.animations().idle.row) {
+                match tray::icon_from_sheet(&sheet, kind.animations().idle.row, kind) {
                     Ok(icon) => tray.set_icon(icon),
                     Err(err) => {
                         logging::warn(&format!("failed to update tray icon: {err:#}"));

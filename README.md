@@ -94,9 +94,10 @@ src/
   audio.rs      程序化音效合成（rodio）
   render/       CPU 软件渲染（默认）+ 可选 wgpu 渲染
   platform/     Windows 分层窗口、工作区/光标/空闲时间、开机自启
-  tray.rs       托盘/右键菜单
+  tray.rs       托盘/右键菜单、动态托盘图标
   config.rs     配置读写
 build.rs        winresource 嵌入 exe 图标/版本信息
+tools/          素材图集与图标生成脚本
 assets/         Gum Bot / Mimic 素材、Last tick 历史素材、得意黑字体及许可证、ICO
 ```
 

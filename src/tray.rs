@@ -322,15 +322,36 @@ fn volume_label(volume: u8) -> &'static str {
     }
 }
 
-pub fn icon_from_sheet(sheet: &PetSheet, row: u32) -> Result<Icon> {
-    const SIZE: u32 = 32;
-    const INNER: u32 = SIZE - 4;
+pub fn icon_from_sheet(sheet: &PetSheet, row: u32, kind: PetKind) -> Result<Icon> {
+    let rgba = tray_icon_rgba(sheet, row, kind);
+    Icon::from_rgba(rgba, 64, 64).map_err(|err| anyhow!("invalid tray icon: {err:?}"))
+}
 
-    let sx = sheet.crop.x;
-    let sy = sheet.crop.y + row * sheet.cell_height;
-    let frame = image::imageops::crop_imm(&sheet.rgba, sx, sy, sheet.crop.width, sheet.crop.height)
-        .to_image();
-    let cat = image::imageops::resize(&frame, INNER, INNER, image::imageops::FilterType::Nearest);
+fn tray_icon_rgba(sheet: &PetSheet, row: u32, kind: PetKind) -> Vec<u8> {
+    const SIZE: u32 = 64;
+    const MAX_PET: f32 = 46.0;
+    const OUTER: f32 = 30.0;
+    const INNER: f32 = 25.0;
+
+    // Mimic's global crop includes the long attack tongue; use a compact
+    // per-frame crop so the chest is readable at 16-32px in the tray.
+    let crop = if kind == PetKind::Mimic {
+        crate::assets::Rect {
+            x: 52,
+            y: 48,
+            width: 48,
+            height: 40,
+        }
+    } else {
+        sheet.crop
+    };
+    let sx = crop.x;
+    let sy = crop.y + row * sheet.cell_height;
+    let frame = image::imageops::crop_imm(&sheet.rgba, sx, sy, crop.width, crop.height).to_image();
+    let scale = (MAX_PET / frame.width() as f32).min(MAX_PET / frame.height() as f32);
+    let pet_w = ((frame.width() as f32 * scale).round() as u32).max(1);
+    let pet_h = ((frame.height() as f32 * scale).round() as u32).max(1);
+    let pet = image::imageops::resize(&frame, pet_w, pet_h, image::imageops::FilterType::Nearest);
 
     let mut rgba = vec![0u8; (SIZE * SIZE * 4) as usize];
     let center = SIZE as f32 * 0.5;
@@ -338,22 +359,31 @@ pub fn icon_from_sheet(sheet: &PetSheet, row: u32) -> Result<Icon> {
         for x in 0..SIZE {
             let dx = x as f32 + 0.5 - center;
             let dy = y as f32 + 0.5 - center;
-            if dx * dx + dy * dy <= (SIZE as f32 * 0.47).powi(2) {
-                let i = ((y * SIZE + x) * 4) as usize;
-                rgba[i..i + 4].copy_from_slice(&[255, 238, 140, 255]);
+            let distance = (dx * dx + dy * dy).sqrt();
+            if distance > OUTER {
+                continue;
             }
+            let color = if distance >= INNER {
+                [28, 28, 30, 255]
+            } else {
+                [255, 232, 140, 255]
+            };
+            let i = ((y * SIZE + x) * 4) as usize;
+            rgba[i..i + 4].copy_from_slice(&color);
         }
     }
 
-    for y in 0..INNER {
-        for x in 0..INNER {
-            let src = cat.get_pixel(x, y);
+    let offset_x = (SIZE - pet_w) / 2;
+    let offset_y = (SIZE - pet_h) / 2;
+    for y in 0..pet_h {
+        for x in 0..pet_w {
+            let src = pet.get_pixel(x, y);
             let alpha = src[3] as u32;
             if alpha == 0 {
                 continue;
             }
-            let dst_x = x + 2;
-            let dst_y = y + 2;
+            let dst_x = offset_x + x;
+            let dst_y = offset_y + y;
             let i = ((dst_y * SIZE + dst_x) * 4) as usize;
             let inv = 255 - alpha;
             for channel in 0..3 {
@@ -364,5 +394,5 @@ pub fn icon_from_sheet(sheet: &PetSheet, row: u32) -> Result<Icon> {
         }
     }
 
-    Icon::from_rgba(rgba, SIZE, SIZE).map_err(|err| anyhow!("invalid tray icon: {err:?}"))
+    rgba
 }

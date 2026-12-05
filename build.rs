@@ -13,6 +13,8 @@ fn main() {
         println!("cargo:rerun-if-changed={sheet}");
     }
 
+    println!("cargo:rerun-if-changed=assets/icon.ico");
+
     #[cfg(windows)]
     {
         let mut resource = winresource::WindowsResource::new();
