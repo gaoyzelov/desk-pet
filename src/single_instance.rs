@@ -38,19 +38,22 @@ pub fn acquire() -> Result<Option<SingleInstance>> {
 }
 
 /// Called by a second instance to ask the running pet to come back into view.
-pub fn request_recall() {
+pub fn request_recall() -> bool {
     let name = windows::core::HSTRING::from(RECALL_EVENT);
     let name = windows::core::PCWSTR(name.as_ptr());
     for _ in 0..10 {
         unsafe {
             if let Ok(event) = OpenEventW(EVENT_MODIFY_STATE, false, name) {
-                let _ = SetEvent(event);
+                let signaled = SetEvent(event).is_ok();
                 let _ = CloseHandle(event);
-                return;
+                if signaled {
+                    return true;
+                }
             }
         }
         thread::sleep(Duration::from_millis(50));
     }
+    false
 }
 
 impl SingleInstance {

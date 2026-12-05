@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.1.3] - 2026-12-05
+
+### Fixed
+
+- Audio now re-opens the default output device when Windows switches devices
+  (headphones, monitors, USB audio) and retries later if no device was available at startup.
+- Launching a second copy now shows an explanatory dialog when the running instance
+  cannot be recalled (for example, the first copy is elevated).
+
+### Changed
+
+- Audio device checks are rate-limited to avoid enumerating output devices on every sound.
+- The audio backend no longer writes its own drop warnings to stderr in the GUI build.
+- Version bumped to 0.1.3.
+
 ## [0.1.2] - 2026-12-05
 
 ### Removed

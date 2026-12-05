@@ -49,7 +49,12 @@ pub fn run() {
 
 fn run_inner() -> Result<()> {
     let Some(mut single_instance) = single_instance::acquire()? else {
-        single_instance::request_recall();
+        if !single_instance::request_recall() {
+            show_fatal_box(
+                "desk-pet 已经在运行，但无法召回已有实例。
+                 如果它以管理员权限启动，请用同样的权限再试一次。",
+            );
+        }
         return Ok(());
     };
     logging::init();
@@ -326,7 +331,7 @@ impl App {
         self.bubble_bank = Some(std::rc::Rc::clone(&bubble_bank));
         self.active_bubble = None;
         self.bubble_until = None;
-        self.audio = audio;
+        self.audio = Some(audio);
         self.canvas = canvas;
         self.sheets.insert(pet_kind, std::rc::Rc::clone(&sheet));
         self.bubbles

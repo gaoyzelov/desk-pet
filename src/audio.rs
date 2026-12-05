@@ -1,7 +1,10 @@
+use std::cell::RefCell;
 use std::f32::consts::{PI, TAU};
 use std::num::NonZero;
+use std::time::{Duration, Instant};
 
-use rodio::{DeviceSinkBuilder, MixerDeviceSink, buffer::SamplesBuffer};
+use rodio::cpal::traits::HostTrait;
+use rodio::{DeviceSinkBuilder, MixerDeviceSink, buffer::SamplesBuffer, cpal};
 
 use crate::species::PetKind;
 
@@ -21,33 +24,103 @@ pub enum Sound {
 }
 
 pub struct Audio {
-    sink: MixerDeviceSink,
+    state: RefCell<AudioState>,
+}
+
+struct AudioState {
+    sink: Option<MixerDeviceSink>,
+    device_name: Option<String>,
+    last_check: Instant,
 }
 
 impl Audio {
-    pub fn new() -> Option<Self> {
-        match DeviceSinkBuilder::open_default_sink() {
-            Ok(sink) => Some(Self { sink }),
+    pub fn new() -> Self {
+        let device_name = default_device_name();
+        let sink = match open_sink() {
+            Ok(sink) => Some(sink),
             Err(err) => {
                 crate::logging::error(&format!("audio unavailable: {err}"));
                 None
             }
+        };
+        Self {
+            state: RefCell::new(AudioState {
+                sink,
+                device_name,
+                last_check: Instant::now(),
+            }),
         }
     }
 
+    /// Re-open the default output when Windows switches to another device.
     pub fn play(&self, sound: Sound, volume: f32, pet: PetKind) {
-        let mut samples = synth(sound, pet);
-        let volume = volume.clamp(0.0, 1.5);
-        for sample in &mut samples {
-            *sample = (*sample * volume).clamp(-1.0, 1.0);
+        let mut state = self.state.borrow_mut();
+        if !ensure_device(&mut state) {
+            return;
         }
+        let Some(sink) = state.sink.as_ref() else {
+            return;
+        };
+
+        let samples = prepare_samples(sound, pet, volume);
         let source = SamplesBuffer::new(
             NonZero::new(1u16).expect("sample channels must be nonzero"),
             NonZero::new(44_100u32).expect("sample rate must be nonzero"),
             samples,
         );
-        self.sink.mixer().add(source);
+        sink.mixer().add(source);
     }
+}
+
+fn ensure_device(state: &mut AudioState) -> bool {
+    let now = Instant::now();
+    if now.duration_since(state.last_check) < Duration::from_secs(2) {
+        return state.sink.is_some();
+    }
+    state.last_check = now;
+
+    let current = default_device_name();
+    if state.sink.is_some() && current == state.device_name {
+        return true;
+    }
+
+    match open_sink() {
+        Ok(sink) => {
+            state.sink = Some(sink);
+            state.device_name = current;
+            crate::logging::info("audio output device re-opened");
+            true
+        }
+        Err(err) => {
+            crate::logging::error(&format!("audio output unavailable: {err}"));
+            state.sink = None;
+            state.device_name = current;
+            false
+        }
+    }
+}
+
+fn default_device_name() -> Option<String> {
+    cpal::default_host()
+        .default_output_device()
+        .map(|device| device.to_string())
+}
+
+fn open_sink() -> std::result::Result<MixerDeviceSink, rodio::DeviceSinkError> {
+    let mut sink = DeviceSinkBuilder::open_default_sink()?;
+    // rodio otherwise writes a warning to stderr on drop, which is invalid in a
+    // GUI-subsystem release build.
+    sink.log_on_drop(false);
+    Ok(sink)
+}
+
+fn prepare_samples(sound: Sound, pet: PetKind, volume: f32) -> Vec<f32> {
+    let mut samples = synth(sound, pet);
+    let volume = volume.clamp(0.0, 1.5);
+    for sample in &mut samples {
+        *sample = (*sample * volume).clamp(-1.0, 1.0);
+    }
+    samples
 }
 
 fn synth(sound: Sound, pet: PetKind) -> Vec<f32> {
@@ -339,6 +412,20 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn playback_samples_are_clamped_for_extreme_volumes() {
+        for volume in [-1.0, 0.0, 1.5, 8.0] {
+            let samples = prepare_samples(Sound::Meow, PetKind::Mimic, volume);
+            assert!(samples.iter().all(|sample| sample.is_finite()));
+            assert!(samples.iter().all(|sample| (-1.0..=1.0).contains(sample)));
+        }
+        assert!(
+            prepare_samples(Sound::Meow, PetKind::Mimic, 0.0)
+                .iter()
+                .all(|sample| *sample == 0.0)
+        );
     }
 
     #[test]
