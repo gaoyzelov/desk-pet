@@ -36,6 +36,9 @@ pub enum BubbleKind {
     Night,
     Onboard,
     Idle,
+    Pet,
+    Play,
+    Achievement,
 }
 
 impl BubbleKind {
@@ -43,8 +46,9 @@ impl BubbleKind {
         match self {
             Self::Moonwalk | Self::Night | Self::Onboard => 4.0,
             Self::Poke | Self::Angry => 2.5,
-            Self::Flirty | Self::Cheeky | Self::Dead | Self::Idle => 3.0,
-            Self::Drag | Self::Fall => 2.0,
+            Self::Flirty | Self::Cheeky | Self::Dead | Self::Idle | Self::Pet => 3.0,
+            Self::Drag | Self::Fall | Self::Play => 2.2,
+            Self::Achievement => 4.5,
             Self::Sleep => 3.0,
         }
     }
@@ -343,6 +347,9 @@ fn palette(kind: BubbleKind) -> ([u8; 4], [u8; 4]) {
         BubbleKind::Night => ([225, 228, 255, 252], [90, 90, 210, 255]),
         BubbleKind::Onboard => ([255, 240, 180, 252], [255, 130, 50, 255]),
         BubbleKind::Idle => ([255, 250, 242, 252], [255, 160, 60, 255]),
+        BubbleKind::Pet => ([255, 226, 236, 252], [230, 70, 120, 255]),
+        BubbleKind::Play => ([220, 255, 230, 252], [40, 170, 110, 255]),
+        BubbleKind::Achievement => ([255, 248, 190, 252], [210, 140, 0, 255]),
     }
 }
 

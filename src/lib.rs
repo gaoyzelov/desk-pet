@@ -1,3 +1,4 @@
+mod achievements;
 mod anim;
 mod app;
 mod assets;
@@ -6,6 +7,7 @@ mod bubble;
 mod bubble_lines;
 mod config;
 mod logging;
+mod mood;
 mod particles;
 mod pet;
 mod platform;
@@ -77,5 +79,10 @@ struct App {
     last_save: Instant,
     onboarding_pending: bool,
     bubble_hold_until: Option<Instant>,
-    last_tray_status: Option<&'static str>,
+    last_tray_status: Option<(&'static str, &'static str)>,
+    play_until: Option<Instant>,
+    play_cooldown_until: Instant,
+    auto_hidden: bool,
+    last_fullscreen_check: Instant,
+    pending_tick: bool,
 }

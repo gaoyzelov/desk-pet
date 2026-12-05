@@ -1,16 +1,17 @@
 use std::mem::size_of;
 use std::time::Duration;
 
-use windows::Win32::Foundation::{POINT, SYSTEMTIME};
+use windows::Win32::Foundation::{POINT, RECT, SYSTEMTIME};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
-    MonitorFromPoint,
+    MonitorFromPoint, MonitorFromWindow,
 };
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN,
+    GWL_STYLE, GetClassNameW, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowLongW,
+    GetWindowRect, IsIconic, SM_CXSCREEN, SM_CYSCREEN, WS_CAPTION, WS_MAXIMIZE,
 };
 
 #[derive(Copy, Clone, Debug)]
@@ -100,5 +101,112 @@ pub fn system_idle() -> Duration {
         }
         let idle_ms = GetTickCount().wrapping_sub(info.dwTime);
         Duration::from_millis(idle_ms as u64)
+    }
+}
+
+/// True when the foreground window is a fullscreen window on the same monitor
+/// as `(x, y)` and is not one of our own windows. Shell/desktop windows are
+/// ignored, so an idle desktop never counts as fullscreen.
+pub fn foreground_is_fullscreen_at(x: i32, y: i32, own_hwnd: isize) -> bool {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.0.is_null() || hwnd.0 as isize == own_hwnd {
+            return false;
+        }
+        if IsIconic(hwnd).as_bool() {
+            return false;
+        }
+
+        // A normal maximized window on a monitor without a taskbar can cover
+        // the whole monitor; borderless fullscreen windows do not keep a
+        // caption.
+        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        if style & WS_MAXIMIZE.0 != 0 && style & WS_CAPTION.0 != 0 {
+            return false;
+        }
+
+        let mut class = [0u16; 128];
+        let len = GetClassNameW(hwnd, &mut class);
+        if len > 0 {
+            let name = String::from_utf16_lossy(&class[..len as usize]);
+            if matches!(
+                name.as_str(),
+                "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+            ) {
+                return false;
+            }
+        }
+
+        let mut rect = RECT::default();
+        if GetWindowRect(hwnd, &mut rect).is_err() {
+            return false;
+        }
+
+        let window_monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let point_monitor = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
+        if window_monitor.0 != point_monitor.0 {
+            return false;
+        }
+
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(window_monitor, &mut info).as_bool() {
+            return false;
+        }
+        rect_covers_monitor(rect, info.rcMonitor)
+    }
+}
+
+fn rect_covers_monitor(window: RECT, monitor: RECT) -> bool {
+    const TOLERANCE: i32 = 2;
+    window.left <= monitor.left + TOLERANCE
+        && window.top <= monitor.top + TOLERANCE
+        && window.right >= monitor.right - TOLERANCE
+        && window.bottom >= monitor.bottom - TOLERANCE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fullscreen_rect_must_cover_the_monitor() {
+        let monitor = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        assert!(rect_covers_monitor(monitor, monitor));
+        assert!(rect_covers_monitor(
+            RECT {
+                left: -1,
+                top: -1,
+                right: 1921,
+                bottom: 1081,
+            },
+            monitor
+        ));
+        // A maximized window stops at the taskbar and must not count.
+        assert!(!rect_covers_monitor(
+            RECT {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1040,
+            },
+            monitor
+        ));
+        assert!(!rect_covers_monitor(
+            RECT {
+                left: 100,
+                top: 100,
+                right: 1920,
+                bottom: 1080,
+            },
+            monitor
+        ));
     }
 }

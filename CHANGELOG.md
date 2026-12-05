@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.1.4] - 2026-12-05
+
+### Added
+
+- Play mode: the tray/context menu can start a 20-second session where the pet
+  chases the mouse cursor and pounces on it.
+- Head pats: hold the upper part of a pet for 0.7 seconds to pet it instead of
+  poking; pats raise affection and spawn hearts.
+- Per-pet affection with four moods (嫌弃 / 还行 / 亲昵 / 黏人). Mood changes the
+  pet's speech weighting, how often it approaches the cursor, and the tray
+  tooltip.
+- Stats and achievements: pokes, pats, throws, best throw distance, fake
+  deaths, play sessions and eight achievements; unlocked achievements
+  announce themselves with a bubble.
+- Many more lines for all three pets, including petting, play and achievement
+  barks.
+- Fullscreen app detection: the pet hides itself while a fullscreen app is in
+  the foreground on its monitor, and comes back afterwards. The behaviour has a
+  menu toggle and is independent of the user's own show/hide state.
+
+### Changed
+
+- Idle animations now schedule the next wakeup from the animation frame rate,
+  instead of polling at a fixed 20 Hz.
+- The log file records the version, Windows build, architecture and config
+  directory at startup.
+- The executable carries company, internal name and comment metadata.
+- Pushing a `v*` tag now builds, tests, packages and uploads the Windows zip
+  through GitHub Actions.
+- The tray menu and context menu gained a 逗它玩 / 别逗了 toggle and a
+  全屏时隐藏 toggle.
+- The tray tooltip now shows the current mood.
+- Version bumped to 0.1.4.
+
 ## [0.1.3] - 2026-12-05
 
 ### Fixed

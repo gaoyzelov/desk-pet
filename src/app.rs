@@ -9,14 +9,14 @@ use crate::audio::{Audio, Sound};
 use crate::bubble::{BubbleBank, BubbleImage, BubbleKind};
 use crate::config::Config;
 use crate::particles::{ParticleKind, Particles};
-use crate::pet::{self, Pet};
+use crate::pet::{self, Pet, PetEvent};
 use crate::platform::windows::{
     LayeredWindow, autostart, hwnd_from_window, set_always_on_top, system,
 };
 use crate::render::CpuRenderer;
 use crate::species::PetKind;
 use crate::tray::{self, Tray, TrayAction, TrayState};
-use crate::{assets, logging, single_instance};
+use crate::{achievements, assets, logging, mood, single_instance};
 use tray_icon::menu::{MenuEvent, MenuId};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
@@ -39,6 +39,8 @@ use windows::core::PCWSTR;
 const TICK: Duration = Duration::from_millis(16);
 const HIDDEN_TICK: Duration = Duration::from_secs(1);
 const SAVE_INTERVAL: Duration = Duration::from_secs(10);
+const PLAY_DURATION: Duration = Duration::from_secs(20);
+const PLAY_COOLDOWN: Duration = Duration::from_secs(20);
 
 pub fn run() {
     if let Err(err) = run_inner() {
@@ -121,6 +123,11 @@ impl Default for App {
             onboarding_pending: false,
             bubble_hold_until: None,
             last_tray_status: None,
+            play_until: None,
+            play_cooldown_until: Instant::now(),
+            auto_hidden: false,
+            last_fullscreen_check: Instant::now(),
+            pending_tick: false,
         }
     }
 }
@@ -144,20 +151,24 @@ impl ApplicationHandler<AppEvent> for App {
                 self.save_state();
                 event_loop.exit();
             }
-            WindowEvent::MouseInput { state, button, .. } => match (button, state) {
-                (MouseButton::Right, ElementState::Pressed) => {
-                    if !self.show_context_menu() {
-                        logging::warn("tray context menu unavailable");
-                        if confirm_exit_without_tray() {
-                            self.save_state();
-                            event_loop.exit();
+            WindowEvent::MouseInput { state, button, .. } => {
+                match (button, state) {
+                    (MouseButton::Right, ElementState::Pressed) => {
+                        if !self.show_context_menu() {
+                            logging::warn("tray context menu unavailable");
+                            if confirm_exit_without_tray() {
+                                self.save_state();
+                                event_loop.exit();
+                            }
                         }
                     }
+                    (MouseButton::Left, ElementState::Pressed) => self.pointer_down(),
+                    (MouseButton::Left, ElementState::Released) => self.pointer_up(),
+                    _ => {}
                 }
-                (MouseButton::Left, ElementState::Pressed) => self.pointer_down(),
-                (MouseButton::Left, ElementState::Released) => self.pointer_up(),
-                _ => {}
-            },
+                // Idle ticks can be slow; react to clicks immediately.
+                self.pending_tick = true;
+            }
             _ => {}
         }
     }
@@ -171,10 +182,15 @@ impl ApplicationHandler<AppEvent> for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
-        let interval = self.tick_interval();
+        let interval = if self.pending_tick {
+            Duration::ZERO
+        } else {
+            self.tick_interval()
+        };
+        self.pending_tick = false;
         let next_tick = self.last_tick + interval;
         if now >= next_tick {
-            let dt = (now - self.last_tick).as_secs_f32().clamp(0.001, 0.1);
+            let dt = (now - self.last_tick).as_secs_f32().clamp(0.001, 0.5);
             self.last_tick = now;
             self.tick(dt);
             event_loop.set_control_flow(ControlFlow::WaitUntil(
@@ -275,6 +291,7 @@ impl App {
         }
         let autostart_enabled = autostart::is_enabled();
         let audio = Audio::new();
+        let mood_label = mood::mood_for(config.affection.get(pet_kind)).label();
         let tray = tray_icon.and_then(|icon| {
             let state = TrayState {
                 visible: true,
@@ -283,9 +300,12 @@ impl App {
                 volume: config.volume,
                 quiet: config.quiet,
                 always_on_top: config.always_on_top,
+                hide_on_fullscreen: config.hide_on_fullscreen,
                 autostart: autostart_enabled,
                 pet: pet_kind,
                 status: "摸鱼中",
+                mood: mood_label,
+                playing: false,
             };
             match Tray::new(icon, state) {
                 Ok(tray) => Some(tray),
@@ -357,11 +377,18 @@ impl App {
         self.current_dpi = current_dpi;
         self.current_physical_scale = physical_scale;
         self.last_dpi_check = Instant::now();
+        self.last_fullscreen_check = Instant::now()
+            .checked_sub(Duration::from_secs(2))
+            .unwrap_or_else(Instant::now);
         self.particles.set_scale(ui_scale);
         self.onboarding_pending = !self.config.onboarded;
         self.bubble_hold_until = None;
-        self.last_tray_status = Some("摸鱼中");
+        self.last_tray_status = Some((
+            "摸鱼中",
+            mood::mood_for(self.config.affection.get(pet_kind)).label(),
+        ));
         self.last_save = Instant::now();
+        self.maybe_check_fullscreen();
         logging::info(&format!(
             "started at scale {physical_scale}, dpi {current_dpi}, position ({:.0}, {:.0})",
             start_position.0, start_position.1
@@ -387,11 +414,14 @@ impl App {
         if cy - window_pos.1 < self.sprite_offset.1 {
             return;
         }
+        // The upper part of the sprite is the head: holding there pets the
+        // character, holding anywhere else still starts a drag.
+        let head = is_head_area(cy, window_pos.1, self.sprite_offset.1, self.sprite_size.1);
 
         let Some(pet) = self.pet.as_mut() else {
             return;
         };
-        if !pet.on_pointer_down((cx as f32, cy as f32)) {
+        if !pet.on_pointer_down((cx as f32, cy as f32), head) {
             return;
         }
         if let Some(layered) = self.layered.as_ref() {
@@ -438,7 +468,13 @@ impl App {
     }
 
     fn tick(&mut self, dt: f32) {
-        if !self.visible {
+        if !self.visible || self.auto_hidden {
+            self.hidden_tick();
+            return;
+        }
+
+        self.maybe_check_fullscreen();
+        if self.auto_hidden {
             self.hidden_tick();
             return;
         }
@@ -446,8 +482,11 @@ impl App {
         self.maybe_adjust_dpi();
         self.particles.update(dt);
         let quiet = self.quiet;
+        let now = Instant::now();
+        let playing = self.play_active_at(now);
+        let mood = mood::mood_for(self.config.affection.get(self.pet_kind));
         let mut lost_release = false;
-        let (frame, row, position, bubble_request, sound_request) = {
+        let (frame, row, position, bubble_request, sound_request, events) = {
             let Some(pet) = self.pet.as_mut() else {
                 return;
             };
@@ -456,7 +495,8 @@ impl App {
             let cursor = system::cursor_pos().map(|(x, y)| (x as f32, y as f32));
             let system_idle = system::system_idle().as_secs_f32();
 
-            pet.update(dt, work, cursor, system_idle);
+            pet.set_clingy(mood.is_clingy());
+            pet.update(dt, work, cursor, system_idle, playing);
 
             // Fallback for a lost mouse-up while dragging.
             if !left_button_down() && pet.is_dragging() {
@@ -478,14 +518,21 @@ impl App {
                 position,
                 if quiet { None } else { requested_bubble },
                 requested_sound,
+                pet.take_events(),
             )
         };
+        if self.play_until.is_some_and(|until| until <= now) {
+            self.play_until = None;
+            if let Some(tray) = self.tray.as_ref() {
+                tray.set_state(self.tray_state());
+            }
+        }
+        let unlocked = self.apply_pet_events(events);
         if lost_release {
             self.save_state();
             self.last_save = Instant::now();
         }
 
-        let now = Instant::now();
         if self.onboarding_pending {
             self.onboarding_pending = false;
             self.config.onboarded = true;
@@ -504,13 +551,30 @@ impl App {
             self.spawn_particles_for_sound(sound);
         }
 
-        if let Some(kind) = bubble_request {
+        // Achievements take priority over ordinary chatter, otherwise a pat
+        // could unlock one and immediately have its bubble replaced.
+        let achievement_shown = if !quiet && !unlocked.is_empty() {
+            if self.sound_enabled
+                && let Some(audio) = self.audio.as_ref()
+            {
+                audio.play(Sound::Speak, self.volume_factor(), self.pet_kind);
+            }
+            let shown = self.show_bubble(BubbleKind::Achievement, now);
+            if shown {
+                self.bubble_hold_until = Some(now + Duration::from_secs(3));
+            }
+            shown
+        } else {
+            false
+        };
+
+        if !achievement_shown && let Some(kind) = bubble_request {
             let held = self
                 .bubble_hold_until
                 .map(|until| until > now)
                 .unwrap_or(false);
             if !held {
-                let kind = self.night_aware_kind(kind);
+                let kind = self.mood_aware_kind(self.night_aware_kind(kind), mood);
                 self.show_bubble(kind, now);
             }
         }
@@ -571,11 +635,13 @@ impl App {
     }
 
     fn hidden_tick(&mut self) {
+        self.maybe_check_fullscreen();
         self.maybe_adjust_dpi();
         self.particles.clear();
         self.active_bubble = None;
         self.bubble_until = None;
         self.bubble_hold_until = None;
+        self.play_until = None;
 
         if self.last_save.elapsed() >= SAVE_INTERVAL {
             self.save_state();
@@ -585,19 +651,23 @@ impl App {
     }
 
     fn tick_interval(&self) -> Duration {
-        if !self.visible {
+        if !self.visible || self.auto_hidden {
             return HIDDEN_TICK;
+        }
+        if self.play_active() {
+            return TICK;
         }
         if let Some(pet) = self.pet.as_ref()
             && (pet.is_dragging()
                 || pet.is_walking()
+                || pet.is_playing()
                 || pet.is_airborne()
                 || !self.particles.is_empty())
         {
             return TICK;
         }
-        if self.pet.as_ref().is_some_and(Pet::is_sleeping) {
-            return Duration::from_millis(100);
+        if let Some(pet) = self.pet.as_ref() {
+            return pet.next_wake();
         }
         Duration::from_millis(50)
     }
@@ -659,15 +729,29 @@ impl App {
             volume: self.config.volume,
             quiet: self.quiet,
             always_on_top: self.always_on_top,
+            hide_on_fullscreen: self.config.hide_on_fullscreen,
             autostart: self.autostart,
             pet: self.pet_kind,
             status: self.pet_status(),
+            mood: mood::mood_for(self.config.affection.get(self.pet_kind)).label(),
+            playing: self.play_active(),
         }
+    }
+
+    fn play_active(&self) -> bool {
+        self.play_active_at(Instant::now())
+    }
+
+    fn play_active_at(&self, now: Instant) -> bool {
+        self.play_until.is_some_and(|until| until > now)
     }
 
     fn pet_status(&self) -> &'static str {
         if !self.visible {
             return "已隐藏";
+        }
+        if self.auto_hidden {
+            return "全屏让位";
         }
         let Some(pet) = self.pet.as_ref() else {
             return "启动中";
@@ -678,6 +762,8 @@ impl App {
             "装死中"
         } else if pet.is_airborne() {
             "飞行中"
+        } else if self.play_active() {
+            "陪玩中"
         } else if pet.is_sleeping() {
             "睡觉中"
         } else if pet.is_walking() {
@@ -689,12 +775,13 @@ impl App {
 
     fn refresh_tray_status(&mut self) {
         let status = self.pet_status();
-        if self.last_tray_status == Some(status) {
+        let mood = mood::mood_for(self.config.affection.get(self.pet_kind)).label();
+        if self.last_tray_status == Some((status, mood)) {
             return;
         }
-        self.last_tray_status = Some(status);
+        self.last_tray_status = Some((status, mood));
         if let Some(tray) = self.tray.as_ref() {
-            tray.set_status(self.pet_kind, status);
+            tray.set_status(self.pet_kind, status, mood);
         }
     }
 
@@ -717,14 +804,22 @@ impl App {
         match action {
             TrayAction::ToggleVisible => {
                 self.visible = !self.visible;
+                if self.visible {
+                    self.auto_hidden = self.fullscreen_now();
+                    self.last_fullscreen_check = Instant::now();
+                } else {
+                    self.play_until = None;
+                    self.auto_hidden = false;
+                }
+                let show = self.visible && !self.auto_hidden;
                 if let Some(layered) = self.layered.as_mut() {
-                    if self.visible {
+                    if show {
                         layered.show();
                     } else {
                         layered.hide();
                     }
                 }
-                if self.visible {
+                if show {
                     self.last_tick = Instant::now();
                     self.last_dpi_check = Instant::now()
                         .checked_sub(Duration::from_secs(2))
@@ -812,6 +907,20 @@ impl App {
                     }
                 }
             }
+            TrayAction::ToggleFullscreenHide => {
+                self.config.hide_on_fullscreen = !self.config.hide_on_fullscreen;
+                self.config.save();
+                if !self.config.hide_on_fullscreen {
+                    if self.auto_hidden {
+                        self.set_auto_hidden(false);
+                    }
+                } else {
+                    self.last_fullscreen_check = Instant::now()
+                        .checked_sub(Duration::from_secs(2))
+                        .unwrap_or_else(Instant::now);
+                    self.maybe_check_fullscreen();
+                }
+            }
             TrayAction::ToggleAutostart => {
                 let enabled = !autostart::is_enabled();
                 match autostart::set_enabled(enabled) {
@@ -825,7 +934,8 @@ impl App {
                     }
                 }
             }
-            TrayAction::About => show_about_box(),
+            TrayAction::About => self.show_about_box(),
+            TrayAction::Play => self.toggle_play(),
             TrayAction::Quit => {
                 self.save_state();
                 event_loop.exit();
@@ -837,7 +947,8 @@ impl App {
         if let Some(tray) = self.tray.as_ref() {
             tray.set_state(state);
         }
-        self.last_tray_status = Some(state.status);
+        self.last_tray_status = Some((state.status, state.mood));
+        self.pending_tick = true;
     }
 
     fn recall_pet(&mut self) {
@@ -847,14 +958,21 @@ impl App {
         }
         if !self.visible {
             self.visible = true;
-            if let Some(layered) = self.layered.as_mut() {
+        }
+        self.auto_hidden = self.fullscreen_now();
+        if let Some(layered) = self.layered.as_mut() {
+            if self.visible && !self.auto_hidden {
                 layered.show();
+            } else {
+                layered.hide();
             }
         }
+        self.last_fullscreen_check = Instant::now();
         self.particles.clear();
         self.active_bubble = None;
         self.bubble_until = None;
         self.bubble_hold_until = None;
+        self.play_until = None;
         self.last_tick = Instant::now();
         self.last_dpi_check = Instant::now()
             .checked_sub(Duration::from_secs(2))
@@ -868,7 +986,92 @@ impl App {
         if let Some(tray) = self.tray.as_ref() {
             tray.set_state(self.tray_state());
         }
-        self.last_tray_status = Some(self.pet_status());
+        let state = self.tray_state();
+        self.last_tray_status = Some((state.status, state.mood));
+    }
+
+    fn fullscreen_now(&self) -> bool {
+        if !self.config.hide_on_fullscreen {
+            return false;
+        }
+        let Some(pet) = self.pet.as_ref() else {
+            return false;
+        };
+        let Some(layered) = self.layered.as_ref() else {
+            return false;
+        };
+        system::foreground_is_fullscreen_at(
+            pet.x.round() as i32,
+            (pet.y - 2.0).round() as i32,
+            layered.hwnd().0 as isize,
+        )
+    }
+
+    /// Hide the pet without touching the user's own show/hide preference, so a
+    /// fullscreen app never makes the pet "pop back" after the app closes.
+    fn set_auto_hidden(&mut self, hidden: bool) {
+        if hidden == self.auto_hidden {
+            return;
+        }
+        self.auto_hidden = hidden;
+
+        if hidden {
+            if let Some(layered) = self.layered.as_mut() {
+                layered.hide();
+            }
+            self.play_until = None;
+            self.particles.clear();
+            self.active_bubble = None;
+            self.bubble_until = None;
+            self.bubble_hold_until = None;
+            logging::info("pet hidden while a fullscreen app is in the foreground");
+        } else {
+            if self.visible
+                && let Some(layered) = self.layered.as_mut()
+            {
+                layered.show();
+            }
+            self.last_render = None;
+            self.last_position = None;
+            self.last_active_bubble = None;
+            self.last_particles_active = false;
+            self.last_tick = Instant::now();
+            logging::info("pet restored after fullscreen");
+        }
+
+        let state = self.tray_state();
+        if let Some(tray) = self.tray.as_ref() {
+            tray.set_state(state);
+        }
+        self.last_tray_status = Some((state.status, state.mood));
+    }
+
+    fn maybe_check_fullscreen(&mut self) {
+        if self.last_fullscreen_check.elapsed() < Duration::from_millis(1000) {
+            return;
+        }
+        self.last_fullscreen_check = Instant::now();
+
+        if !self.visible {
+            return;
+        }
+        if !self.config.hide_on_fullscreen {
+            if self.auto_hidden {
+                self.set_auto_hidden(false);
+            }
+            return;
+        }
+        // Do not yank the pet away from the mouse mid-drag.
+        if self.pet.as_ref().is_some_and(Pet::is_dragging) {
+            return;
+        }
+
+        let fullscreen = self.fullscreen_now();
+        if fullscreen && self.visible && !self.auto_hidden {
+            self.set_auto_hidden(true);
+        } else if !fullscreen && self.auto_hidden {
+            self.set_auto_hidden(false);
+        }
     }
 
     fn maybe_adjust_dpi(&mut self) {
@@ -1047,6 +1250,120 @@ impl App {
         }
     }
 
+    fn mood_aware_kind(&self, kind: BubbleKind, mood: mood::Mood) -> BubbleKind {
+        match mood {
+            mood::Mood::Grumpy if kind == BubbleKind::Flirty && fastrand::f32() < 0.5 => {
+                BubbleKind::Cheeky
+            }
+            mood::Mood::Clingy if kind == BubbleKind::Cheeky && fastrand::f32() < 0.35 => {
+                BubbleKind::Flirty
+            }
+            _ => kind,
+        }
+    }
+
+    /// Turn interaction events into stats, affection and newly unlocked
+    /// achievements. Returns only the achievements that are new this tick.
+    fn apply_pet_events(
+        &mut self,
+        events: Vec<PetEvent>,
+    ) -> Vec<&'static achievements::Achievement> {
+        let kind = self.pet_kind;
+        for event in events {
+            match event {
+                PetEvent::Pat => {
+                    self.config.affection.add(kind, 1);
+                    self.config.stats.pats = self.config.stats.pats.saturating_add(1);
+                }
+                PetEvent::Poke => {
+                    self.config.stats.pokes = self.config.stats.pokes.saturating_add(1);
+                }
+                PetEvent::Fling => {
+                    self.config.stats.flings = self.config.stats.flings.saturating_add(1);
+                }
+                PetEvent::Landed { distance } => {
+                    let distance = distance.round().max(0.0) as u32;
+                    if distance > self.config.stats.best_fling {
+                        self.config.stats.best_fling = distance;
+                    }
+                }
+                PetEvent::FakeDeath => {
+                    self.config.stats.fake_deaths = self.config.stats.fake_deaths.saturating_add(1);
+                }
+            }
+        }
+
+        let best_affection = self.config.affection.best();
+        let unlocked = achievements::pending(&self.config.stats, best_affection);
+        if !unlocked.is_empty() {
+            for achievement in &unlocked {
+                self.config.stats.unlock(achievement.id);
+                logging::info(&format!(
+                    "achievement unlocked: {} ({}: {})",
+                    achievement.id, achievement.title, achievement.desc
+                ));
+            }
+            self.config.save();
+        }
+        unlocked
+    }
+
+    fn toggle_play(&mut self) {
+        let now = Instant::now();
+        if self.play_active_at(now) {
+            self.play_until = None;
+            logging::info("play session stopped");
+        } else if now < self.play_cooldown_until {
+            logging::info("play session requested during cooldown");
+            return;
+        } else {
+            if !self.visible {
+                self.visible = true;
+                if let Some(layered) = self.layered.as_mut() {
+                    layered.show();
+                }
+                self.last_position = None;
+            }
+            self.play_until = Some(now + PLAY_DURATION);
+            self.play_cooldown_until = now + PLAY_DURATION + PLAY_COOLDOWN;
+            self.config.stats.play_sessions = self.config.stats.play_sessions.saturating_add(1);
+            self.last_render = None;
+            self.last_tick = now;
+            logging::info("play session started");
+            if let Some(pet) = self.pet.as_mut() {
+                pet.set_clingy(
+                    mood::mood_for(self.config.affection.get(self.pet_kind)).is_clingy(),
+                );
+            }
+
+            let unlocked = achievements::pending(&self.config.stats, self.config.affection.best());
+            if !unlocked.is_empty() {
+                for achievement in &unlocked {
+                    self.config.stats.unlock(achievement.id);
+                    logging::info(&format!(
+                        "achievement unlocked: {} ({}: {})",
+                        achievement.id, achievement.title, achievement.desc
+                    ));
+                }
+                self.config.save();
+                if !self.quiet && self.show_bubble(BubbleKind::Achievement, now) {
+                    self.bubble_hold_until = Some(now + Duration::from_secs(3));
+                    if self.sound_enabled
+                        && let Some(audio) = self.audio.as_ref()
+                    {
+                        audio.play(Sound::Speak, self.volume_factor(), self.pet_kind);
+                    }
+                }
+            }
+        }
+
+        let state = self.tray_state();
+        if let Some(tray) = self.tray.as_ref() {
+            tray.set_state(state);
+        }
+        self.last_tray_status = Some((state.status, state.mood));
+    }
+
     fn particle_anchors(&self) -> (f32, f32, f32) {
         particle_anchors_for(self.window_size, self.sprite_offset, self.sprite_size)
     }
@@ -1095,6 +1412,11 @@ impl App {
             BubbleKind::Dead => {
                 self.particles.spawn_burst(ParticleKind::Dust, cx, feet, 5);
             }
+            BubbleKind::Pet => self.particles.spawn_burst(ParticleKind::Heart, cx, head, 6),
+            BubbleKind::Play => self.particles.spawn_burst(ParticleKind::Star, cx, head, 3),
+            BubbleKind::Achievement => {
+                self.particles.spawn_burst(ParticleKind::Star, cx, head, 8);
+            }
         }
     }
 
@@ -1127,6 +1449,10 @@ impl App {
         self.config.sound = self.sound_enabled;
         self.config.always_on_top = self.always_on_top;
         self.config.save();
+    }
+
+    fn show_about_box(&self) {
+        show_about_box_text(&about_text());
     }
 }
 
@@ -1264,8 +1590,7 @@ fn show_fatal_box(message: &str) {
 }
 
 #[cfg(windows)]
-fn show_about_box() {
-    let message = about_text();
+fn show_about_box_text(message: &str) {
     let text: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
     let title: Vec<u16> = "关于".encode_utf16().chain(Some(0)).collect();
     unsafe {
@@ -1325,6 +1650,14 @@ fn confirm_exit_without_tray() -> bool {
 
 fn ui_scale(physical_scale: u32) -> f32 {
     (physical_scale as f32 / 4.0).clamp(0.5, 2.5)
+}
+
+/// True when the cursor is in the top 45% of the sprite, which is the petting
+/// area. `sprite_top_offset` is relative to the window's top edge.
+fn is_head_area(cursor_y: i32, window_y: i32, sprite_top_offset: i32, sprite_height: u32) -> bool {
+    let sprite_top = window_y + sprite_top_offset;
+    let head_bottom = sprite_top + (sprite_height as f32 * 0.45) as i32;
+    cursor_y >= sprite_top && cursor_y < head_bottom
 }
 
 fn particle_anchors_for(
@@ -1391,6 +1724,46 @@ mod tests {
             ..App::default()
         };
         assert_eq!(app.tick_interval(), HIDDEN_TICK);
+    }
+
+    #[test]
+    fn head_area_covers_the_upper_part_of_the_sprite() {
+        let window_y = 100;
+        let sprite_top_offset = 50;
+        let sprite_height = 200;
+        let top = window_y + sprite_top_offset;
+        let head_bottom = top + 90;
+
+        assert!(!is_head_area(
+            top - 1,
+            window_y,
+            sprite_top_offset,
+            sprite_height
+        ));
+        assert!(is_head_area(
+            top,
+            window_y,
+            sprite_top_offset,
+            sprite_height
+        ));
+        assert!(is_head_area(
+            head_bottom - 1,
+            window_y,
+            sprite_top_offset,
+            sprite_height
+        ));
+        assert!(!is_head_area(
+            head_bottom,
+            window_y,
+            sprite_top_offset,
+            sprite_height
+        ));
+        assert!(!is_head_area(
+            top + sprite_height as i32,
+            window_y,
+            sprite_top_offset,
+            sprite_height
+        ));
     }
 
     #[test]

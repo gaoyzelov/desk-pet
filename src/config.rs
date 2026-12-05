@@ -16,12 +16,74 @@ pub struct Config {
     pub sound: bool,
     pub volume: u8,
     pub always_on_top: bool,
+    pub hide_on_fullscreen: bool,
     pub onboarded: bool,
     pub scale: u32,
     pub base_dpi: u32,
     pub pet: PetKind,
     pub last_x: Option<i32>,
     pub last_y: Option<i32>,
+    pub affection: Affection,
+    pub stats: Stats,
+}
+
+/// Affection is tracked per pet so switching characters does not reset the bond.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Affection {
+    pub gum_bot: u32,
+    pub mimic: u32,
+    pub last_tick: u32,
+}
+
+impl Affection {
+    pub fn get(&self, pet: PetKind) -> u32 {
+        match pet {
+            PetKind::GumBot => self.gum_bot,
+            PetKind::Mimic => self.mimic,
+            PetKind::LastTick => self.last_tick,
+        }
+    }
+
+    pub fn add(&mut self, pet: PetKind, amount: u32) -> u32 {
+        let value = self.get(pet).saturating_add(amount);
+        match pet {
+            PetKind::GumBot => self.gum_bot = value,
+            PetKind::Mimic => self.mimic = value,
+            PetKind::LastTick => self.last_tick = value,
+        }
+        value
+    }
+
+    pub fn best(&self) -> u32 {
+        self.gum_bot.max(self.mimic).max(self.last_tick)
+    }
+}
+
+/// Lifetime interaction counters shared by every pet. Achievements are stored
+/// as stable string ids so adding new ones never invalidates saved data.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Stats {
+    pub pokes: u32,
+    pub pats: u32,
+    pub flings: u32,
+    pub best_fling: u32,
+    pub fake_deaths: u32,
+    pub play_sessions: u32,
+    pub achievements: Vec<String>,
+}
+
+impl Stats {
+    pub fn has_achievement(&self, id: &str) -> bool {
+        self.achievements.iter().any(|saved| saved == id)
+    }
+
+    pub fn unlock(&mut self, id: &str) {
+        if !self.has_achievement(id) {
+            self.achievements.push(id.to_string());
+        }
+    }
 }
 
 impl Default for Config {
@@ -31,12 +93,15 @@ impl Default for Config {
             sound: true,
             volume: 1,
             always_on_top: true,
+            hide_on_fullscreen: true,
             onboarded: false,
             scale: 4,
             base_dpi: 0,
             pet: PetKind::GumBot,
             last_x: None,
             last_y: None,
+            affection: Affection::default(),
+            stats: Stats::default(),
         }
     }
 }
@@ -168,12 +233,27 @@ mod tests {
             sound: false,
             volume: 2,
             always_on_top: false,
+            hide_on_fullscreen: false,
             onboarded: true,
             scale: 5,
             base_dpi: 168,
             pet: PetKind::Mimic,
             last_x: Some(100),
             last_y: Some(200),
+            affection: Affection {
+                gum_bot: 4,
+                mimic: 12,
+                last_tick: 7,
+            },
+            stats: Stats {
+                pokes: 3,
+                pats: 2,
+                flings: 1,
+                best_fling: 640,
+                fake_deaths: 1,
+                play_sessions: 2,
+                achievements: vec!["first_pat".to_string()],
+            },
         }
     }
 
@@ -186,12 +266,17 @@ mod tests {
         assert!(!parsed.sound);
         assert_eq!(parsed.volume, 2);
         assert!(!parsed.always_on_top);
+        assert!(!parsed.hide_on_fullscreen);
         assert!(parsed.onboarded);
         assert_eq!(parsed.scale, 5);
         assert_eq!(parsed.base_dpi, 168);
         assert_eq!(parsed.pet, PetKind::Mimic);
         assert_eq!(parsed.last_x, Some(100));
         assert_eq!(parsed.last_y, Some(200));
+        assert_eq!(parsed.affection.get(PetKind::Mimic), 12);
+        assert_eq!(parsed.affection.best(), 12);
+        assert_eq!(parsed.stats.best_fling, 640);
+        assert!(parsed.stats.has_achievement("first_pat"));
     }
 
     #[test]
@@ -201,11 +286,39 @@ mod tests {
         assert!(parsed.sound);
         assert_eq!(parsed.volume, 1);
         assert!(parsed.always_on_top);
+        assert!(parsed.hide_on_fullscreen);
         assert!(!parsed.onboarded);
         assert_eq!(parsed.scale, 4);
         assert_eq!(parsed.base_dpi, 0);
         assert_eq!(parsed.pet, PetKind::GumBot);
         assert_eq!(parsed.last_x, None);
+        assert_eq!(parsed.affection.best(), 0);
+        assert!(parsed.stats.achievements.is_empty());
+    }
+
+    #[test]
+    fn affection_is_tracked_per_pet_and_saturates() {
+        let mut affection = Affection::default();
+        assert_eq!(affection.add(PetKind::GumBot, 5), 5);
+        assert_eq!(affection.add(PetKind::LastTick, 2), 2);
+        assert_eq!(affection.get(PetKind::GumBot), 5);
+        assert_eq!(affection.get(PetKind::Mimic), 0);
+        assert_eq!(affection.get(PetKind::LastTick), 2);
+        assert_eq!(affection.best(), 5);
+
+        affection.add(PetKind::GumBot, u32::MAX);
+        assert_eq!(affection.get(PetKind::GumBot), u32::MAX);
+    }
+
+    #[test]
+    fn achievements_are_not_duplicated() {
+        let mut stats = Stats::default();
+        stats.unlock("first_pat");
+        stats.unlock("first_pat");
+        stats.unlock("dead_5");
+        assert_eq!(stats.achievements, vec!["first_pat", "dead_5"]);
+        assert!(stats.has_achievement("dead_5"));
+        assert!(!stats.has_achievement("play_10"));
     }
 
     #[test]

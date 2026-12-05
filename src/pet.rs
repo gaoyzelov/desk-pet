@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use crate::anim::{Animator, Clip};
 use crate::audio::Sound;
 use crate::bubble::BubbleKind;
@@ -5,12 +7,32 @@ use crate::platform::windows::system::WorkArea;
 use crate::species::{PetAnimations, PetKind};
 
 const WALK_SPEED: f32 = 70.0;
+const PLAY_SPEED: f32 = WALK_SPEED * 1.9;
 const GRAVITY: f32 = 1600.0;
 const MAX_FALL_SPEED: f32 = 2200.0;
 const WAKE_DISTANCE: f32 = 150.0;
 const SLEEP_AFTER_SECS: f32 = 300.0;
 const NAP_AFTER_SECS: f32 = 180.0;
 const WAKE_GRACE_SECS: f32 = 45.0;
+/// Hold a press on the head for this long to count as a pat instead of a poke.
+const PAT_HOLD_SECS: f32 = 0.7;
+/// Start a pounce when the mouse is this close.
+const POUNCE_DISTANCE: f32 = 90.0;
+const POUNCE_SECS: f32 = 0.45;
+/// Minimum gap between pounces so the pet does not vibrate in place.
+const POUNCE_COOLDOWN: f32 = 1.2;
+/// Do not spam the same play bubble while the mouse stays in pounce range.
+const PLAY_BUBBLE_COOLDOWN: f32 = 4.0;
+
+/// Interaction events the app turns into stats, affection and achievements.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum PetEvent {
+    Pat,
+    Poke,
+    Fling,
+    Landed { distance: f32 },
+    FakeDeath,
+}
 
 #[derive(Debug)]
 enum State {
@@ -26,6 +48,9 @@ enum State {
         grab_dy: f32,
         last_cursor: (f32, f32),
         press_cursor: (f32, f32),
+        press_at: f32,
+        head: bool,
+        patted: bool,
         moved: bool,
     },
     Fall,
@@ -33,6 +58,10 @@ enum State {
         timer: f32,
     },
     React,
+    Chase,
+    Pounce {
+        timer: f32,
+    },
     Dead {
         timer: f32,
     },
@@ -60,6 +89,11 @@ pub struct Pet {
     wake_grace_until: f32,
     bubble_request: Option<BubbleKind>,
     sound_request: Option<Sound>,
+    events: Vec<PetEvent>,
+    pickup_x: f32,
+    clingy: bool,
+    last_play_bubble_at: f32,
+    last_pounce_at: f32,
     last_walk_bubble_at: f32,
     last_idle_bubble_at: f32,
     last_drag_bubble_at: f32,
@@ -90,6 +124,11 @@ impl Pet {
             wake_grace_until: 0.0,
             bubble_request: None,
             sound_request: None,
+            events: Vec::new(),
+            pickup_x: work.center_x(),
+            clingy: false,
+            last_play_bubble_at: -100.0,
+            last_pounce_at: -100.0,
             last_walk_bubble_at: -100.0,
             last_idle_bubble_at: -100.0,
             last_drag_bubble_at: -100.0,
@@ -128,6 +167,48 @@ impl Pet {
         matches!(&self.state, State::Fall | State::Land { .. })
     }
 
+    pub fn is_playing(&self) -> bool {
+        matches!(&self.state, State::Chase | State::Pounce { .. })
+    }
+
+    /// How long the event loop may sleep before this pet needs another update.
+    /// Idle animations run at 1-8 fps, so waking at 20 Hz only burns CPU.
+    pub fn next_wake(&self) -> Duration {
+        const MIN_WAKE: Duration = Duration::from_millis(16);
+        const MAX_IDLE_WAKE: Duration = Duration::from_millis(250);
+        match &self.state {
+            State::Idle { next } => {
+                let state_wait = Duration::from_secs_f32(next.max(0.0));
+                self.anim
+                    .time_to_next_frame()
+                    .unwrap_or(MAX_IDLE_WAKE)
+                    .min(state_wait)
+                    .min(MAX_IDLE_WAKE)
+                    .max(MIN_WAKE)
+            }
+            State::Sleep => Duration::from_millis(100),
+            State::React => self
+                .anim
+                .time_to_next_frame()
+                .unwrap_or(Duration::from_millis(100))
+                .min(Duration::from_millis(100))
+                .max(MIN_WAKE),
+            State::Dead { timer } => Duration::from_secs_f32(timer.max(0.0))
+                .min(Duration::from_millis(100))
+                .max(MIN_WAKE),
+            _ => MIN_WAKE,
+        }
+    }
+
+    pub fn set_clingy(&mut self, clingy: bool) {
+        self.clingy = clingy;
+    }
+
+    /// Drain interaction events for stats and achievements.
+    pub fn take_events(&mut self) -> Vec<PetEvent> {
+        std::mem::take(&mut self.events)
+    }
+
     pub fn set_half_width(&mut self, half_width: f32) {
         self.half_width = half_width;
     }
@@ -138,6 +219,7 @@ impl Pet {
         self.anim.set(self.anims.idle);
         self.bubble_request = None;
         self.sound_request = None;
+        self.events.clear();
         self.click_streak = 0;
     }
 
@@ -153,6 +235,7 @@ impl Pet {
         self.wake_grace_until = self.clock + WAKE_GRACE_SECS;
         self.bubble_request = None;
         self.sound_request = None;
+        self.events.clear();
         self.enter_idle(1.5, 3.0);
     }
 
@@ -164,12 +247,14 @@ impl Pet {
         self.sound_request.take()
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn update(
         &mut self,
         dt: f32,
         work: WorkArea,
         cursor: Option<(f32, f32)>,
         system_idle_secs: f32,
+        playing: bool,
     ) {
         self.clock += dt;
         self.last_work = work;
@@ -184,6 +269,10 @@ impl Pet {
         let state = std::mem::replace(&mut self.state, State::Idle { next: 0.0 });
         let next_state = match state {
             State::Idle { next } => {
+                if playing {
+                    self.enter_chase(cursor);
+                    return;
+                }
                 if system_idle_secs >= self.sleep_after_secs && self.clock >= self.wake_grace_until
                 {
                     self.y = work.bottom as f32;
@@ -204,6 +293,10 @@ impl Pet {
                 State::Idle { next: next - dt }
             }
             State::Walk { target_x } => {
+                if playing {
+                    self.enter_chase(cursor);
+                    return;
+                }
                 if system_idle_secs >= self.sleep_after_secs && self.clock >= self.wake_grace_until
                 {
                     self.y = work.bottom as f32;
@@ -234,6 +327,11 @@ impl Pet {
                 State::Walk { target_x }
             }
             State::Sleep => {
+                if playing {
+                    self.wake_grace_until = self.clock + WAKE_GRACE_SECS;
+                    self.enter_chase(cursor);
+                    return;
+                }
                 if system_idle_secs < self.sleep_after_secs
                     && let Some((cx, cy)) = cursor
                     && distance((self.x, self.y - 40.0), (cx, cy)) < WAKE_DISTANCE
@@ -251,6 +349,9 @@ impl Pet {
                 grab_dy,
                 last_cursor,
                 press_cursor,
+                press_at,
+                head,
+                mut patted,
                 mut moved,
             } => {
                 let was_moved = moved;
@@ -280,11 +381,26 @@ impl Pet {
                     }
                 }
 
+                // A long, still press on the head is a pat. Fire it while the
+                // button is held so the pet reacts immediately. Petting only
+                // works while it is standing on the ground.
+                let grounded = (self.y - work.bottom as f32).abs() < 1.5;
+                if head && grounded && !moved && !patted && self.clock - press_at >= PAT_HOLD_SECS {
+                    patted = true;
+                    self.bubble_request = Some(BubbleKind::Pet);
+                    self.sound_request = Some(Sound::Meow);
+                    self.anim.set(self.anims.meow);
+                    self.events.push(PetEvent::Pat);
+                }
+
                 State::Drag {
                     grab_dx,
                     grab_dy,
                     last_cursor: next_cursor,
                     press_cursor,
+                    press_at,
+                    head,
+                    patted,
                     moved,
                 }
             }
@@ -308,6 +424,10 @@ impl Pet {
                     self.vy = 0.0;
                     self.anim.set(self.anims.land);
                     self.sound_request = Some(Sound::Land);
+                    let distance = (self.x - self.pickup_x).abs();
+                    if distance >= 1.0 {
+                        self.events.push(PetEvent::Landed { distance });
+                    }
                     State::Land { timer: 0.22 }
                 } else {
                     State::Fall
@@ -323,11 +443,86 @@ impl Pet {
             }
             State::React => {
                 self.y = work.bottom as f32;
+                if playing {
+                    self.enter_chase(cursor);
+                    return;
+                }
                 if self.anim.finished() {
                     self.enter_idle(1.5, 4.0);
                     return;
                 }
                 State::React
+            }
+            State::Chase => {
+                if !playing {
+                    self.enter_idle(1.0, 2.5);
+                    return;
+                }
+                let Some((cursor_x, _)) = cursor else {
+                    self.enter_idle(1.0, 2.5);
+                    return;
+                };
+                let (min_x, max_x) = x_bounds(work, self.half_width);
+                let target_x = cursor_x.clamp(min_x, max_x);
+                let dx = target_x - self.x;
+
+                if dx.abs() <= POUNCE_DISTANCE
+                    && self.clock - self.last_play_bubble_at >= PLAY_BUBBLE_COOLDOWN
+                {
+                    self.last_play_bubble_at = self.clock;
+                    self.bubble_request = Some(BubbleKind::Play);
+                    self.sound_request = Some(Sound::Meow);
+                }
+
+                if dx.abs() <= POUNCE_DISTANCE
+                    && self.clock - self.last_pounce_at >= POUNCE_COOLDOWN
+                {
+                    self.last_pounce_at = self.clock;
+                    self.facing_right = dx >= 0.0;
+                    self.anim.set(if self.facing_right {
+                        self.anims.jump_right
+                    } else {
+                        self.anims.jump_left
+                    });
+                    self.y = work.bottom as f32;
+                    self.state = State::Pounce { timer: POUNCE_SECS };
+                    return;
+                }
+
+                if dx.abs() <= POUNCE_DISTANCE {
+                    self.facing_right = dx >= 0.0;
+                    if self.anim.clip.row != self.anims.idle.row {
+                        self.anim.set(self.anims.idle);
+                    }
+                    self.y = work.bottom as f32;
+                    State::Chase
+                } else {
+                    let step = (PLAY_SPEED * dt).min(dx.abs());
+                    self.x += dx.signum() * step;
+                    self.facing_right = dx > 0.0;
+                    let clip = if self.facing_right {
+                        self.anims.walk_right
+                    } else {
+                        self.anims.walk_left
+                    };
+                    if self.anim.clip.row != clip.row {
+                        self.anim.set(clip);
+                    }
+                    self.y = work.bottom as f32;
+                    State::Chase
+                }
+            }
+            State::Pounce { timer } => {
+                self.y = work.bottom as f32;
+                if timer - dt <= 0.0 {
+                    if playing {
+                        self.enter_chase(cursor);
+                    } else {
+                        self.enter_idle(1.0, 2.5);
+                    }
+                    return;
+                }
+                State::Pounce { timer: timer - dt }
             }
             State::Dead { timer } => {
                 self.y = work.bottom as f32;
@@ -345,7 +540,7 @@ impl Pet {
         self.state = next_state;
     }
 
-    pub fn on_pointer_down(&mut self, cursor: (f32, f32)) -> bool {
+    pub fn on_pointer_down(&mut self, cursor: (f32, f32), head: bool) -> bool {
         self.last_engaged = self.clock;
         self.wake_grace_until = self.clock + WAKE_GRACE_SECS;
 
@@ -357,11 +552,15 @@ impl Pet {
             return false;
         }
 
+        self.pickup_x = self.x;
         self.state = State::Drag {
             grab_dx: self.x - cursor.0,
             grab_dy: self.y - cursor.1,
             last_cursor: cursor,
             press_cursor: cursor,
+            press_at: self.clock,
+            head,
+            patted: false,
             moved: false,
         };
         self.drag_vx = 0.0;
@@ -373,19 +572,47 @@ impl Pet {
     pub fn on_pointer_up(&mut self) {
         self.last_engaged = self.clock;
         self.wake_grace_until = self.clock + WAKE_GRACE_SECS;
-        let moved = matches!(&self.state, State::Drag { moved: true, .. });
-        if !matches!(&self.state, State::Drag { .. }) {
-            return;
-        }
+
+        let (moved, head, press_at, patted) = match &self.state {
+            State::Drag {
+                moved,
+                head,
+                press_at,
+                patted,
+                ..
+            } => (*moved, *head, *press_at, *patted),
+            _ => return,
+        };
 
         if !moved {
             self.y = self.last_work.bottom as f32;
+
+            if patted {
+                // The pet already reacted when the hold threshold was reached.
+                self.click_streak = 0;
+                self.enter_idle(1.2, 3.0);
+                return;
+            }
+
+            if head
+                && (self.y - self.last_work.bottom as f32).abs() < 1.5
+                && self.clock - press_at >= PAT_HOLD_SECS
+            {
+                self.bubble_request = Some(BubbleKind::Pet);
+                self.sound_request = Some(Sound::Meow);
+                self.events.push(PetEvent::Pat);
+                self.click_streak = 0;
+                self.enter_react(self.anims.meow, Sound::Meow);
+                return;
+            }
+
             self.click_streak = if self.clock - self.last_click_at < 1.2 {
                 self.click_streak + 1
             } else {
                 1
             };
             self.last_click_at = self.clock;
+            self.events.push(PetEvent::Poke);
 
             if self.click_streak >= 4 {
                 self.enter_dead();
@@ -423,6 +650,7 @@ impl Pet {
             self.anim.set(clip);
             self.bubble_request = Some(BubbleKind::Fall);
             self.sound_request = Some(Sound::Fling);
+            self.events.push(PetEvent::Fling);
             self.state = State::Fall;
         }
     }
@@ -479,8 +707,9 @@ impl Pet {
 
     fn enter_walk(&mut self, work: WorkArea, cursor: Option<(f32, f32)>) {
         let (min_x, max_x) = x_bounds(work, self.half_width);
+        let toward_cursor = if self.clingy { 0.8 } else { 0.55 };
         let target_x = if let Some((cursor_x, _)) = cursor
-            && fastrand::f32() < 0.55
+            && fastrand::f32() < toward_cursor
         {
             let offset = if cursor_x > self.x { -55.0 } else { 55.0 };
             (cursor_x + offset).clamp(min_x, max_x)
@@ -510,10 +739,23 @@ impl Pet {
         }
     }
 
+    fn enter_chase(&mut self, cursor: Option<(f32, f32)>) {
+        if let Some((cursor_x, _)) = cursor {
+            self.facing_right = cursor_x >= self.x;
+        }
+        self.anim.set(if self.facing_right {
+            self.anims.walk_right
+        } else {
+            self.anims.walk_left
+        });
+        self.state = State::Chase;
+    }
+
     fn enter_dead(&mut self) {
         self.bubble_request = Some(BubbleKind::Dead);
         self.sound_request = Some(Sound::Land);
         self.anim.set(self.anims.dead);
+        self.events.push(PetEvent::FakeDeath);
         self.state = State::Dead { timer: 2.8 };
     }
 
@@ -588,7 +830,7 @@ mod tests {
         let work = work_area();
         let mut pet = Pet::new(work, 80.0, PetKind::GumBot);
         pet.nap_after_secs = 0.0;
-        pet.update(0.016, work, None, 0.0);
+        pet.update(0.016, work, None, 0.0, false);
         assert!(pet.is_sleeping());
     }
 
@@ -597,11 +839,11 @@ mod tests {
         let work = work_area();
         let mut pet = Pet::new(work, 80.0, PetKind::GumBot);
         pet.nap_after_secs = 0.0;
-        pet.update(0.016, work, None, 0.0);
+        pet.update(0.016, work, None, 0.0, false);
         assert!(pet.is_sleeping());
 
         let cursor = (pet.x, pet.y - 40.0);
-        pet.update(0.016, work, Some(cursor), 0.0);
+        pet.update(0.016, work, Some(cursor), 0.0, false);
         assert!(!pet.is_sleeping());
         assert!(!pet.is_dragging());
     }
@@ -611,10 +853,10 @@ mod tests {
         let work = work_area();
         let mut pet = Pet::new(work, 80.0, PetKind::GumBot);
         pet.nap_after_secs = 0.0;
-        pet.update(0.016, work, None, 0.0);
+        pet.update(0.016, work, None, 0.0, false);
         assert!(pet.is_sleeping());
 
-        let started_drag = pet.on_pointer_down((pet.x, pet.y));
+        let started_drag = pet.on_pointer_down((pet.x, pet.y), false);
         assert!(!started_drag);
         assert!(!pet.is_dragging());
         assert!(!pet.is_sleeping());
@@ -625,7 +867,7 @@ mod tests {
         let work = work_area();
         let mut pet = Pet::new(work, 80.0, PetKind::GumBot);
         for _ in 0..4 {
-            assert!(pet.on_pointer_down((pet.x, pet.y)));
+            assert!(pet.on_pointer_down((pet.x, pet.y), false));
             pet.on_pointer_up();
             pet.clock += 0.2;
         }
@@ -637,13 +879,19 @@ mod tests {
         let work = work_area();
         let mut pet = Pet::new(work, 80.0, PetKind::GumBot);
         let start = (pet.x, pet.y);
-        assert!(pet.on_pointer_down(start));
-        pet.update(0.016, work, Some((start.0 + 30.0, start.1 - 40.0)), 0.0);
+        assert!(pet.on_pointer_down(start, false));
+        pet.update(
+            0.016,
+            work,
+            Some((start.0 + 30.0, start.1 - 40.0)),
+            0.0,
+            false,
+        );
         assert!(pet.is_drag_moved());
         pet.on_pointer_up();
 
         for _ in 0..200 {
-            pet.update(0.016, work, None, 0.0);
+            pet.update(0.016, work, None, 0.0, false);
         }
         assert!(!pet.is_dragging());
         assert!(!pet.is_airborne());
@@ -661,6 +909,86 @@ mod tests {
     }
 
     #[test]
+    fn holding_the_head_counts_as_a_pat_not_a_poke() {
+        let work = work_area();
+        let mut pet = Pet::new(work, 80.0, PetKind::GumBot);
+        let cursor = (pet.x, pet.y - 100.0);
+        assert!(pet.on_pointer_down(cursor, true));
+
+        for _ in 0..50 {
+            pet.update(0.016, work, Some(cursor), 0.0, false);
+        }
+        let events = pet.take_events();
+        assert!(events.iter().any(|event| matches!(event, PetEvent::Pat)));
+
+        pet.on_pointer_up();
+        assert!(
+            !pet.take_events()
+                .iter()
+                .any(|event| matches!(event, PetEvent::Poke))
+        );
+    }
+
+    #[test]
+    fn tapping_the_head_is_still_a_poke() {
+        let work = work_area();
+        let mut pet = Pet::new(work, 80.0, PetKind::GumBot);
+        assert!(pet.on_pointer_down((pet.x, pet.y - 100.0), true));
+        pet.on_pointer_up();
+        assert!(
+            pet.take_events()
+                .iter()
+                .any(|event| matches!(event, PetEvent::Poke))
+        );
+    }
+
+    #[test]
+    fn play_mode_chases_the_cursor_and_ends_when_stopped() {
+        let work = work_area();
+        let mut pet = Pet::new(work, 80.0, PetKind::GumBot);
+        let start_x = pet.x;
+        let target = (start_x + 400.0, pet.y - 40.0);
+
+        for _ in 0..120 {
+            pet.update(0.016, work, Some(target), 0.0, true);
+        }
+        assert!(pet.x > start_x + 100.0);
+        assert!(pet.is_playing());
+
+        for _ in 0..60 {
+            pet.update(0.016, work, Some(target), 0.0, false);
+        }
+        assert!(!pet.is_playing());
+    }
+
+    #[test]
+    fn landing_reports_the_flight_distance() {
+        let work = work_area();
+        let mut pet = Pet::new(work, 80.0, PetKind::GumBot);
+        let start = (pet.x, pet.y);
+        assert!(pet.on_pointer_down(start, false));
+        pet.update(
+            0.016,
+            work,
+            Some((start.0 + 300.0, start.1 - 50.0)),
+            0.0,
+            false,
+        );
+        pet.on_pointer_up();
+
+        let mut distance = None;
+        for _ in 0..300 {
+            pet.update(0.016, work, None, 0.0, false);
+            for event in pet.take_events() {
+                if let PetEvent::Landed { distance: value } = event {
+                    distance = Some(value);
+                }
+            }
+        }
+        assert!(distance.unwrap_or(0.0) > 100.0);
+    }
+
+    #[test]
     fn invalid_env_seconds_fall_back_to_defaults() {
         assert_eq!(parse_secs(Some("10"), 300.0), 10.0);
         assert_eq!(parse_secs(Some("NaN"), 300.0), 300.0);
@@ -668,6 +996,26 @@ mod tests {
         assert_eq!(parse_secs(Some("0"), 300.0), 300.0);
         assert_eq!(parse_secs(Some("-5"), 300.0), 300.0);
         assert_eq!(parse_secs(None, 300.0), 300.0);
+    }
+
+    #[test]
+    fn idle_wake_follows_animation_speed() {
+        let work = work_area();
+        let gum_bot = Pet::new(work, 80.0, PetKind::GumBot);
+        assert_eq!(gum_bot.next_wake(), Duration::from_millis(250));
+
+        let mimic = Pet::new(work, 80.0, PetKind::Mimic);
+        assert!(mimic.next_wake() <= Duration::from_millis(130));
+    }
+
+    #[test]
+    fn sleeping_pet_still_wakes_for_the_cursor() {
+        let work = work_area();
+        let mut pet = Pet::new(work, 80.0, PetKind::GumBot);
+        pet.nap_after_secs = 0.0;
+        pet.update(0.016, work, None, 0.0, false);
+        assert!(pet.is_sleeping());
+        assert_eq!(pet.next_wake(), Duration::from_millis(100));
     }
 
     #[test]

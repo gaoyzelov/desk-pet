@@ -14,20 +14,25 @@ pub struct TrayState {
     pub volume: u8,
     pub quiet: bool,
     pub always_on_top: bool,
+    pub hide_on_fullscreen: bool,
     pub autostart: bool,
     pub pet: PetKind,
     pub status: &'static str,
+    pub mood: &'static str,
+    pub playing: bool,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum TrayAction {
     ToggleVisible,
+    Play,
     SetSize(u32),
     SelectPet(PetKind),
     ToggleSound,
     SetVolume(u8),
     ToggleQuiet,
     ToggleAlwaysOnTop,
+    ToggleFullscreenHide,
     ToggleAutostart,
     About,
     Quit,
@@ -35,6 +40,7 @@ pub enum TrayAction {
 
 struct TrayIds {
     visible_tray: MenuId,
+    play_tray: MenuId,
     size_small_tray: MenuId,
     size_medium_tray: MenuId,
     size_large_tray: MenuId,
@@ -47,10 +53,12 @@ struct TrayIds {
     volume_high_tray: MenuId,
     quiet_tray: MenuId,
     top_tray: MenuId,
+    fullscreen_tray: MenuId,
     autostart_tray: MenuId,
     about_tray: MenuId,
     quit_tray: MenuId,
     visible_ctx: MenuId,
+    play_ctx: MenuId,
     size_small_ctx: MenuId,
     size_medium_ctx: MenuId,
     size_large_ctx: MenuId,
@@ -63,6 +71,7 @@ struct TrayIds {
     volume_high_ctx: MenuId,
     quiet_ctx: MenuId,
     top_ctx: MenuId,
+    fullscreen_ctx: MenuId,
     autostart_ctx: MenuId,
     about_ctx: MenuId,
     quit_ctx: MenuId,
@@ -71,6 +80,7 @@ struct TrayIds {
 pub struct Tray {
     icon: TrayIcon,
     tray_visible: CheckMenuItem,
+    tray_play: CheckMenuItem,
     tray_size_small: CheckMenuItem,
     tray_size_medium: CheckMenuItem,
     tray_size_large: CheckMenuItem,
@@ -83,8 +93,10 @@ pub struct Tray {
     tray_volume_high: CheckMenuItem,
     tray_quiet: CheckMenuItem,
     tray_top: CheckMenuItem,
+    tray_fullscreen: CheckMenuItem,
     tray_autostart: CheckMenuItem,
     ctx_visible: MenuItem,
+    ctx_play: CheckMenuItem,
     ctx_size_small: CheckMenuItem,
     ctx_size_medium: CheckMenuItem,
     ctx_size_large: CheckMenuItem,
@@ -97,6 +109,7 @@ pub struct Tray {
     ctx_volume_high: CheckMenuItem,
     ctx_quiet: CheckMenuItem,
     ctx_top: CheckMenuItem,
+    ctx_fullscreen: CheckMenuItem,
     ctx_autostart: CheckMenuItem,
     context: Menu,
     ids: TrayIds,
@@ -106,6 +119,7 @@ impl Tray {
     pub fn new(icon: Icon, state: TrayState) -> Result<Self> {
         let tray_menu = Menu::new();
         let tray_visible = CheckMenuItem::new("显示宠物", true, state.visible, None);
+        let tray_play = CheckMenuItem::new("逗它玩", true, state.playing, None);
         let tray_size = Submenu::new("尺寸", true);
         let tray_size_small = CheckMenuItem::new("小 3x", true, state.scale == 3, None);
         let tray_size_medium = CheckMenuItem::new("中 4x", true, state.scale == 4, None);
@@ -149,6 +163,8 @@ impl Tray {
             .context("tray volume high item")?;
         let tray_quiet = CheckMenuItem::new("闭嘴模式", true, state.quiet, None);
         let tray_top = CheckMenuItem::new("窗口置顶", true, state.always_on_top, None);
+        let tray_fullscreen =
+            CheckMenuItem::new("全屏时隐藏", true, state.hide_on_fullscreen, None);
         let tray_autostart = CheckMenuItem::new("开机自启", true, state.autostart, None);
         let about_tray = MenuItem::new("关于", true, None);
         let quit_tray = MenuItem::new("退出", true, None);
@@ -157,12 +173,16 @@ impl Tray {
         tray_menu
             .append(&tray_visible)
             .context("tray visible item")?;
+        tray_menu.append(&tray_play).context("tray play item")?;
         tray_menu.append(&tray_size).context("tray size item")?;
         tray_menu.append(&tray_pet).context("tray pet item")?;
         tray_menu.append(&tray_sound).context("tray sound item")?;
         tray_menu.append(&tray_volume).context("tray volume item")?;
         tray_menu.append(&tray_quiet).context("tray quiet item")?;
         tray_menu.append(&tray_top).context("tray top item")?;
+        tray_menu
+            .append(&tray_fullscreen)
+            .context("tray fullscreen item")?;
         tray_menu
             .append(&tray_autostart)
             .context("tray autostart item")?;
@@ -181,6 +201,7 @@ impl Tray {
             true,
             None,
         );
+        let ctx_play = CheckMenuItem::new("逗它玩", true, state.playing, None);
         let ctx_size = Submenu::new("尺寸", true);
         let ctx_size_small = CheckMenuItem::new("小 3x", true, state.scale == 3, None);
         let ctx_size_medium = CheckMenuItem::new("中 4x", true, state.scale == 4, None);
@@ -222,6 +243,7 @@ impl Tray {
             .context("ctx volume high item")?;
         let ctx_quiet = CheckMenuItem::new("闭嘴模式", true, state.quiet, None);
         let ctx_top = CheckMenuItem::new("窗口置顶", true, state.always_on_top, None);
+        let ctx_fullscreen = CheckMenuItem::new("全屏时隐藏", true, state.hide_on_fullscreen, None);
         let ctx_autostart = CheckMenuItem::new("开机自启", true, state.autostart, None);
         let about_ctx = MenuItem::new("关于", true, None);
         let quit_ctx = MenuItem::new("退出", true, None);
@@ -230,12 +252,16 @@ impl Tray {
         context
             .append(&ctx_visible)
             .context("context visible item")?;
+        context.append(&ctx_play).context("context play item")?;
         context.append(&ctx_size).context("context size item")?;
         context.append(&ctx_pet).context("context pet item")?;
         context.append(&ctx_sound).context("context sound item")?;
         context.append(&ctx_volume).context("context volume item")?;
         context.append(&ctx_quiet).context("context quiet item")?;
         context.append(&ctx_top).context("context top item")?;
+        context
+            .append(&ctx_fullscreen)
+            .context("context fullscreen item")?;
         context
             .append(&ctx_autostart)
             .context("context autostart item")?;
@@ -250,6 +276,7 @@ impl Tray {
 
         let ids = TrayIds {
             visible_tray: tray_visible.id().clone(),
+            play_tray: tray_play.id().clone(),
             size_small_tray: tray_size_small.id().clone(),
             size_medium_tray: tray_size_medium.id().clone(),
             size_large_tray: tray_size_large.id().clone(),
@@ -262,10 +289,12 @@ impl Tray {
             volume_high_tray: tray_volume_high.id().clone(),
             quiet_tray: tray_quiet.id().clone(),
             top_tray: tray_top.id().clone(),
+            fullscreen_tray: tray_fullscreen.id().clone(),
             autostart_tray: tray_autostart.id().clone(),
             about_tray: about_tray.id().clone(),
             quit_tray: quit_tray.id().clone(),
             visible_ctx: ctx_visible.id().clone(),
+            play_ctx: ctx_play.id().clone(),
             size_small_ctx: ctx_size_small.id().clone(),
             size_medium_ctx: ctx_size_medium.id().clone(),
             size_large_ctx: ctx_size_large.id().clone(),
@@ -278,6 +307,7 @@ impl Tray {
             volume_high_ctx: ctx_volume_high.id().clone(),
             quiet_ctx: ctx_quiet.id().clone(),
             top_ctx: ctx_top.id().clone(),
+            fullscreen_ctx: ctx_fullscreen.id().clone(),
             autostart_ctx: ctx_autostart.id().clone(),
             about_ctx: about_ctx.id().clone(),
             quit_ctx: quit_ctx.id().clone(),
@@ -286,7 +316,7 @@ impl Tray {
         let icon = TrayIconBuilder::new()
             .with_menu(Box::new(tray_menu))
             .with_icon(icon)
-            .with_tooltip(tooltip_text(state.pet, state.status))
+            .with_tooltip(tooltip_text(state.pet, state.status, state.mood))
             .with_menu_on_left_click(true)
             .with_menu_on_right_click(true)
             .build()
@@ -295,6 +325,7 @@ impl Tray {
         Ok(Self {
             icon,
             tray_visible,
+            tray_play,
             tray_size_small,
             tray_size_medium,
             tray_size_large,
@@ -307,8 +338,10 @@ impl Tray {
             tray_volume_high,
             tray_quiet,
             tray_top,
+            tray_fullscreen,
             tray_autostart,
             ctx_visible,
+            ctx_play,
             ctx_size_small,
             ctx_size_medium,
             ctx_size_large,
@@ -321,6 +354,7 @@ impl Tray {
             ctx_volume_high,
             ctx_quiet,
             ctx_top,
+            ctx_fullscreen,
             ctx_autostart,
             context,
             ids,
@@ -330,6 +364,8 @@ impl Tray {
     pub fn action_for(&self, id: &MenuId) -> Option<TrayAction> {
         if id == &self.ids.visible_tray || id == &self.ids.visible_ctx {
             Some(TrayAction::ToggleVisible)
+        } else if id == &self.ids.play_tray || id == &self.ids.play_ctx {
+            Some(TrayAction::Play)
         } else if id == &self.ids.size_small_tray || id == &self.ids.size_small_ctx {
             Some(TrayAction::SetSize(3))
         } else if id == &self.ids.size_medium_tray || id == &self.ids.size_medium_ctx {
@@ -354,6 +390,8 @@ impl Tray {
             Some(TrayAction::ToggleQuiet)
         } else if id == &self.ids.top_tray || id == &self.ids.top_ctx {
             Some(TrayAction::ToggleAlwaysOnTop)
+        } else if id == &self.ids.fullscreen_tray || id == &self.ids.fullscreen_ctx {
+            Some(TrayAction::ToggleFullscreenHide)
         } else if id == &self.ids.autostart_tray || id == &self.ids.autostart_ctx {
             Some(TrayAction::ToggleAutostart)
         } else if id == &self.ids.about_tray || id == &self.ids.about_ctx {
@@ -367,6 +405,18 @@ impl Tray {
 
     pub fn set_state(&self, state: TrayState) {
         self.tray_visible.set_checked(state.visible);
+        self.tray_play.set_checked(state.playing);
+        self.ctx_play.set_checked(state.playing);
+        self.tray_play.set_text(if state.playing {
+            "别逗了"
+        } else {
+            "逗它玩"
+        });
+        self.ctx_play.set_text(if state.playing {
+            "别逗了"
+        } else {
+            "逗它玩"
+        });
         self.ctx_visible.set_text(if state.visible {
             "隐藏宠物"
         } else {
@@ -398,13 +448,15 @@ impl Tray {
         self.ctx_quiet.set_checked(state.quiet);
         self.tray_top.set_checked(state.always_on_top);
         self.ctx_top.set_checked(state.always_on_top);
+        self.tray_fullscreen.set_checked(state.hide_on_fullscreen);
+        self.ctx_fullscreen.set_checked(state.hide_on_fullscreen);
         self.tray_autostart.set_checked(state.autostart);
         self.ctx_autostart.set_checked(state.autostart);
-        self.set_status(state.pet, state.status);
+        self.set_status(state.pet, state.status, state.mood);
     }
 
-    pub fn set_status(&self, pet: PetKind, status: &str) {
-        if let Err(err) = self.icon.set_tooltip(Some(tooltip_text(pet, status))) {
+    pub fn set_status(&self, pet: PetKind, status: &str, mood: &str) {
+        if let Err(err) = self.icon.set_tooltip(Some(tooltip_text(pet, status, mood))) {
             crate::logging::warn(&format!("failed to update tray tooltip: {err}"));
         }
     }
@@ -422,8 +474,8 @@ impl Tray {
     }
 }
 
-fn tooltip_text(pet: PetKind, status: &str) -> String {
-    format!("desk-pet · {} · {status}", pet.label())
+fn tooltip_text(pet: PetKind, status: &str, mood: &str) -> String {
+    format!("desk-pet · {} · {status} · 心情：{mood}", pet.label())
 }
 
 pub fn icon_from_sheet(sheet: &PetSheet, row: u32, kind: PetKind) -> Result<Icon> {

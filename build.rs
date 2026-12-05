@@ -21,6 +21,9 @@ fn main() {
         resource.set_icon("assets/icon.ico");
         resource.set("ProductName", "desk-pet");
         resource.set("FileDescription", "desk-pet");
+        resource.set("CompanyName", "gaozelov");
+        resource.set("InternalName", "desk-pet");
+        resource.set("Comments", "A quirky animated desktop pet for Windows");
         resource.set("LegalCopyright", "Copyright (c) 2026 gaozelov");
         resource.set("OriginalFilename", "desk-pet.exe");
         if let Err(err) = resource.compile() {

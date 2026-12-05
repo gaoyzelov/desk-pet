@@ -14,6 +14,20 @@ pub fn init() {
     rotate_if_needed(&path);
     INITIALIZED.store(true, Ordering::Relaxed);
     log("=== desk-pet start ===");
+    log(&format!(
+        "version {} ({})",
+        env!("CARGO_PKG_VERSION"),
+        env!("CARGO_PKG_REPOSITORY")
+    ));
+    log(&format!(
+        "system: {} / {} / {}",
+        os_version(),
+        std::env::consts::ARCH,
+        std::env::consts::OS
+    ));
+    if let Some(dirs) = ProjectDirs::from("", "", "desk-pet") {
+        log(&format!("config dir: {}", dirs.config_dir().display()));
+    }
 
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -24,6 +38,34 @@ pub fn init() {
         }
         show_crash_box(&message);
     }));
+}
+
+#[cfg(windows)]
+fn os_version() -> String {
+    use winreg::RegKey;
+    use winreg::enums::HKEY_LOCAL_MACHINE;
+
+    let key = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion");
+    let Ok(key) = key else {
+        return "Windows (version unavailable)".to_string();
+    };
+    let product: String = key.get_value("ProductName").unwrap_or_default();
+    let display: String = key.get_value("DisplayVersion").unwrap_or_default();
+    let build: String = key.get_value("CurrentBuild").unwrap_or_default();
+
+    if product.is_empty() {
+        format!("Windows build {build}")
+    } else if display.is_empty() {
+        format!("{product} (build {build})")
+    } else {
+        format!("{product} {display} (build {build})")
+    }
+}
+
+#[cfg(not(windows))]
+fn os_version() -> String {
+    std::env::consts::OS.to_string()
 }
 
 pub fn info(message: &str) {
@@ -103,6 +145,13 @@ fn show_crash_box(_message: &str) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn os_version_is_descriptive() {
+        let version = os_version();
+        assert!(!version.is_empty());
+        assert!(version.contains("Windows") || !cfg!(windows));
+    }
 
     #[test]
     fn rotates_oversized_log() {

@@ -10,12 +10,7 @@ Thanks for taking a look at desk-pet.
    cargo clippy --all-targets --locked -- -D warnings
    cargo test --locked
    ```
-2. If the change touches the optional GPU path, also run:
-   ```powershell
-   cargo clippy --all-targets --locked --features gpu -- -D warnings
-   cargo test --locked --features gpu
-   ```
-3. Describe the behavior change and the manual smoke test you ran.
+2. Describe the behavior change and the manual smoke test you ran.
 
 ## Code style
 
@@ -32,7 +27,15 @@ Thanks for taking a look at desk-pet.
 - Do not submit assets of unknown origin.
 - Fonts must keep their license text and Reserved Font Name conditions.
 
+## Releases
+
+Version tags drive publishing: push a `vX.Y.Z` tag that matches the `version` in
+`Cargo.toml`, and `.github/workflows/release.yml` builds, packages and attaches
+`desk-pet-vX.Y.Z-windows-x64.zip` to the GitHub Release. The same package can be
+built locally with `tools/package_release.ps1`.
+
 ## Issues
 
-Bug reports should include Windows version, display scaling, whether the GPU feature
-was used, and relevant lines from `%APPDATA%\desk-pet\config\desk-pet.log`.
+Bug reports should include the version, Windows version, display scaling, and
+relevant lines from `%APPDATA%\desk-pet\config\desk-pet.log` (the log starts with
+the version and OS details).
