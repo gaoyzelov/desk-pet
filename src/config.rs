@@ -204,10 +204,19 @@ fn preserve_corrupt(path: &Path) {
     }
 }
 
-fn config_path() -> PathBuf {
+pub fn config_dir() -> PathBuf {
     ProjectDirs::from("", "", "desk-pet")
-        .map(|dirs| dirs.config_dir().join("config.toml"))
-        .unwrap_or_else(|| PathBuf::from("desk-pet.toml"))
+        .map(|dirs| dirs.config_dir().to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn config_path() -> PathBuf {
+    let dir = config_dir();
+    if dir.as_os_str().is_empty() {
+        PathBuf::from("desk-pet.toml")
+    } else {
+        dir.join("config.toml")
+    }
 }
 
 #[cfg(test)]
@@ -319,6 +328,12 @@ mod tests {
         assert_eq!(stats.achievements, vec!["first_pat", "dead_5"]);
         assert!(stats.has_achievement("dead_5"));
         assert!(!stats.has_achievement("play_10"));
+    }
+
+    #[test]
+    fn config_dir_and_path_are_consistent() {
+        assert!(!config_dir().as_os_str().is_empty());
+        assert!(config_path().ends_with("config.toml"));
     }
 
     #[test]

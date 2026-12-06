@@ -13,7 +13,7 @@ pub fn init() {
     let path = log_path();
     rotate_if_needed(&path);
     INITIALIZED.store(true, Ordering::Relaxed);
-    log("=== desk-pet start ===");
+    log("=== DeskPet start ===");
     log(&format!(
         "version {} ({})",
         env!("CARGO_PKG_VERSION"),
@@ -128,7 +128,7 @@ fn show_crash_box(message: &str) {
     use windows::core::PCWSTR;
 
     let text: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
-    let title: Vec<u16> = "desk-pet crashed".encode_utf16().chain(Some(0)).collect();
+    let title: Vec<u16> = "DeskPet crashed".encode_utf16().chain(Some(0)).collect();
     unsafe {
         MessageBoxW(
             None,

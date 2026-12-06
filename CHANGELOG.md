@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.1.5] - 2026-12-06
+
+### Added
+
+- Windows installer: `DeskPet-v0.1.5-setup-x64.exe` installs per user without
+  UAC, adds a Start Menu shortcut, an optional desktop shortcut and an
+  uninstaller, and preserves `%APPDATA%\desk-pet` on upgrade and uninstall.
+- Optional install-time autostart task (unchecked by default).
+- The uninstaller now refuses to run while DeskPet is still running and asks
+  the user to exit it first.
+- The tray/context menu includes an "open config directory" entry.
+- The release publishes a `.sha256` checksum next to the setup executable, and
+  CI builds the installer as a workflow artifact on every push and pull
+  request.
+- CI verifies the declared Rust 1.92 MSRV and runs `cargo-deny` for dependency
+  licenses and security advisories.
+- The installer now uses DeskPet-branded wizard artwork and a welcome page.
+- The installer repoints an existing portable autostart entry at the installed
+  executable.
+
+### Changed
+
+- The product is now called DeskPet and the executable is `DeskPet.exe`. The
+  config directory, log file, mutex and autostart value keep the `desk-pet`
+  name so existing installs keep their configuration.
+- GitHub Releases now publish the installer only; the portable zip remains a
+  local build artifact produced by `tools/package_release.ps1`.
+- The declared minimum Rust version is now 1.92, matching the current
+  `tray-icon` and `muda` requirements.
+- Version bumped to 0.1.5.
+
 ## [0.1.4] - 2026-12-05
 
 ### Added

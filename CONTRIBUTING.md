@@ -10,7 +10,9 @@ Thanks for taking a look at desk-pet.
    cargo clippy --all-targets --locked -- -D warnings
    cargo test --locked
    ```
-2. Describe the behavior change and the manual smoke test you ran.
+2. If you changed dependencies, run `cargo deny check` (CI also runs it) and make
+   sure the lockfile still builds with Rust 1.92.
+3. Describe the behavior change and the manual smoke test you ran.
 
 ## Code style
 
@@ -31,8 +33,11 @@ Thanks for taking a look at desk-pet.
 
 Version tags drive publishing: push a `vX.Y.Z` tag that matches the `version` in
 `Cargo.toml`, and `.github/workflows/release.yml` builds, packages and attaches
-`desk-pet-vX.Y.Z-windows-x64.zip` to the GitHub Release. The same package can be
-built locally with `tools/package_release.ps1`.
+`DeskPet-vX.Y.Z-setup-x64.exe` plus its `.sha256` checksum to the GitHub Release.
+Every push and pull request also builds the installer in CI and keeps it as a
+workflow artifact. The same installer can be built locally with
+`tools/package_installer.ps1` (requires Inno Setup). A portable zip can still be
+built with `tools/package_release.ps1`, but it is not published.
 
 ## Issues
 

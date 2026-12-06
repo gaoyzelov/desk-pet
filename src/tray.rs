@@ -34,6 +34,7 @@ pub enum TrayAction {
     ToggleAlwaysOnTop,
     ToggleFullscreenHide,
     ToggleAutostart,
+    OpenConfigDir,
     About,
     Quit,
 }
@@ -55,6 +56,7 @@ struct TrayIds {
     top_tray: MenuId,
     fullscreen_tray: MenuId,
     autostart_tray: MenuId,
+    open_config_tray: MenuId,
     about_tray: MenuId,
     quit_tray: MenuId,
     visible_ctx: MenuId,
@@ -73,6 +75,7 @@ struct TrayIds {
     top_ctx: MenuId,
     fullscreen_ctx: MenuId,
     autostart_ctx: MenuId,
+    open_config_ctx: MenuId,
     about_ctx: MenuId,
     quit_ctx: MenuId,
 }
@@ -166,6 +169,7 @@ impl Tray {
         let tray_fullscreen =
             CheckMenuItem::new("全屏时隐藏", true, state.hide_on_fullscreen, None);
         let tray_autostart = CheckMenuItem::new("开机自启", true, state.autostart, None);
+        let tray_open_config = MenuItem::new("打开配置目录", true, None);
         let about_tray = MenuItem::new("关于", true, None);
         let quit_tray = MenuItem::new("退出", true, None);
         let separator = PredefinedMenuItem::separator();
@@ -187,6 +191,9 @@ impl Tray {
             .append(&tray_autostart)
             .context("tray autostart item")?;
         tray_menu.append(&separator).context("tray separator")?;
+        tray_menu
+            .append(&tray_open_config)
+            .context("tray open config item")?;
         tray_menu.append(&about_tray).context("tray about item")?;
         tray_menu.append(&separator2).context("tray separator 2")?;
         tray_menu.append(&quit_tray).context("tray quit item")?;
@@ -245,6 +252,7 @@ impl Tray {
         let ctx_top = CheckMenuItem::new("窗口置顶", true, state.always_on_top, None);
         let ctx_fullscreen = CheckMenuItem::new("全屏时隐藏", true, state.hide_on_fullscreen, None);
         let ctx_autostart = CheckMenuItem::new("开机自启", true, state.autostart, None);
+        let ctx_open_config = MenuItem::new("打开配置目录", true, None);
         let about_ctx = MenuItem::new("关于", true, None);
         let quit_ctx = MenuItem::new("退出", true, None);
         let ctx_separator = PredefinedMenuItem::separator();
@@ -268,6 +276,9 @@ impl Tray {
         context
             .append(&ctx_separator)
             .context("context separator")?;
+        context
+            .append(&ctx_open_config)
+            .context("context open config item")?;
         context.append(&about_ctx).context("context about item")?;
         context
             .append(&ctx_separator2)
@@ -291,6 +302,7 @@ impl Tray {
             top_tray: tray_top.id().clone(),
             fullscreen_tray: tray_fullscreen.id().clone(),
             autostart_tray: tray_autostart.id().clone(),
+            open_config_tray: tray_open_config.id().clone(),
             about_tray: about_tray.id().clone(),
             quit_tray: quit_tray.id().clone(),
             visible_ctx: ctx_visible.id().clone(),
@@ -309,6 +321,7 @@ impl Tray {
             top_ctx: ctx_top.id().clone(),
             fullscreen_ctx: ctx_fullscreen.id().clone(),
             autostart_ctx: ctx_autostart.id().clone(),
+            open_config_ctx: ctx_open_config.id().clone(),
             about_ctx: about_ctx.id().clone(),
             quit_ctx: quit_ctx.id().clone(),
         };
@@ -394,6 +407,8 @@ impl Tray {
             Some(TrayAction::ToggleFullscreenHide)
         } else if id == &self.ids.autostart_tray || id == &self.ids.autostart_ctx {
             Some(TrayAction::ToggleAutostart)
+        } else if id == &self.ids.open_config_tray || id == &self.ids.open_config_ctx {
+            Some(TrayAction::OpenConfigDir)
         } else if id == &self.ids.about_tray || id == &self.ids.about_ctx {
             Some(TrayAction::About)
         } else if id == &self.ids.quit_tray || id == &self.ids.quit_ctx {
@@ -475,7 +490,7 @@ impl Tray {
 }
 
 fn tooltip_text(pet: PetKind, status: &str, mood: &str) -> String {
-    format!("desk-pet · {} · {status} · 心情：{mood}", pet.label())
+    format!("DeskPet · {} · {status} · 心情：{mood}", pet.label())
 }
 
 pub fn icon_from_sheet(sheet: &PetSheet, row: u32, kind: PetKind) -> Result<Icon> {

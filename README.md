@@ -1,9 +1,9 @@
-# desk-pet
+# DeskPet
 
 [![CI](https://github.com/gaoyzelov/desk-pet/actions/workflows/ci.yml/badge.svg)](https://github.com/gaoyzelov/desk-pet/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Platform: Windows 10/11 x64](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6.svg)]()
-[![MSRV: Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](Cargo.toml)
+[![MSRV: Rust 1.92+](https://img.shields.io/badge/rust-1.92%2B-orange.svg)](Cargo.toml)
 
 一台常驻 Windows 桌面的小电视、一只宝箱怪，或一只倒着走的黑猫。抽象、搞怪、贱兮兮。
 
@@ -11,12 +11,14 @@
 > software renderer. Three selectable characters, synthesized voices and a lot of
 > attitude. Windows 10/11 x64 only.
 
-![desk-pet preview](docs/preview.png)
+![DeskPet preview](docs/preview.png)
 
 ## 项目简介
 
-desk-pet 是一个常驻桌面的像素宠物。它没有任务栏图标，透明背景、置顶显示，会自己走动、
+DeskPet 是一个常驻桌面的像素宠物。它没有任务栏图标，透明背景、置顶显示，会自己走动、
 睡觉、被拖拽、被甩飞、碰瓷装死，并用得意黑气泡说一些不太礼貌的话。
+
+仓库名仍为 `desk-pet`，安装后的产品名是 **DeskPet**。
 
 目前提供三只可切换角色：
 
@@ -46,32 +48,43 @@ desk-pet 是一个常驻桌面的像素宠物。它没有任务栏图标，透�
 - 空闲时按动画帧率调度，减少不必要的唤醒和 CPU 占用
 - 中文/符号气泡，得意黑 Smiley Sans Oblique，同类台词不连续重复
 - 粒子：爱心、星星、Zzz、怒气、汗滴、落地灰尘
-- 托盘/右键菜单：显示隐藏、逗它玩、角色子菜单、尺寸子菜单、音效、音量子菜单、闭嘴、置顶、全屏时隐藏、开机自启、关于、退出
+- 托盘/右键菜单：显示隐藏、逗它玩、角色子菜单、尺寸子菜单、音效、音量子菜单、闭嘴、置顶、全屏时隐藏、开机自启、打开配置目录、关于、退出
 - 托盘 tooltip 显示角色、状态（摸鱼/巡逻/睡觉/被绑架/飞行/装死/陪玩/全屏让位/已隐藏）与心情
 - 配置与位置记忆、原子保存、损坏配置备份、日志轮转、单实例
 - 再次启动 exe 会召回正在运行的宠物，而不是重复开一只；召回失败会提示原因
 - 开机自启（HKCU Run，exe 移动后自愈路径）
+- 按用户安装的 Windows 安装器：开始菜单快捷方式、卸载项，升级保留配置
 - 深夜 00:00–04:59 有概率切换 emo 台词
 
 ## 快速开始
 
-### 方式一：下载便携版（发布后）
+### 方式一：安装版（推荐）
 
-从 [Releases](https://github.com/gaoyzelov/desk-pet/releases) 下载最新的 Windows x64 zip。
+从 [Releases](https://github.com/gaoyzelov/desk-pet/releases) 下载最新的
+`DeskPet-v0.1.5-setup-x64.exe`。
 
-1. 解压到任意目录；
-2. 双击 `desk-pet.exe`；
-3. 首次启动会显示操作提示；之后可通过右键菜单或托盘图标调整。
+1. 双击安装，无需管理员权限；默认安装到 `%LOCALAPPDATA%\Programs\DeskPet`；
+2. 安装时可勾选开机自启（默认不勾）和桌面快捷方式（默认不勾）；
+3. 从开始菜单或桌面快捷方式启动；
+4. 卸载：Windows 设置 → 应用 → DeskPet；用户配置默认保留。
 
 > 当前版本没有代码签名，Windows SmartScreen 可能提示“未知发布者”。
 > 程序不联网、不请求管理员权限。
+
+下载后可以校验安装包：
+
+```powershell
+Get-FileHash .\DeskPet-v0.1.5-setup-x64.exe -Algorithm SHA256
+```
+
+与 Release 附带的 `.sha256` 文件对比即可。
 
 ### 方式二：从源码构建
 
 系统要求：
 
 - Windows 10 21H2+ 或 Windows 11，x64
-- Rust **1.88+**，MSVC 工具链（`rustup default stable-msvc`）
+- Rust **1.92+**，MSVC 工具链（`rustup default stable-msvc`）
 - Visual Studio Build Tools 2022，勾选 **Desktop development with C++**（MSVC + Windows SDK）
 
 ```powershell
@@ -80,7 +93,15 @@ cd desk-pet
 cargo run --release --locked
 ```
 
-产物：`target\release\desk-pet.exe`。仓库自带运行所需素材，克隆后无需额外下载。
+产物：`target\release\DeskPet.exe`。仓库自带运行所需素材，克隆后无需额外下载。
+
+需要本地出安装器时，再安装 [Inno Setup](https://jrsoftware.org/isdl.php)，然后运行：
+
+```powershell
+.\tools\package_installer.ps1
+```
+
+产物：`dist\DeskPet-v<版本>-setup-x64.exe`。
 
 ## 使用
 
@@ -97,6 +118,9 @@ cargo run --release --locked
 ## 配置
 
 配置文件：`%APPDATA%\desk-pet\config\config.toml`
+
+> 目录名仍是旧名 `desk-pet`，用于让安装版和旧便携版共享同一份配置、好感度和成就；
+> 产品显示名和主程序已经是 DeskPet。
 
 以下为示例（`base_dpi` 第一次运行后会写入实际值）：
 
@@ -180,7 +204,8 @@ cargo test --locked
 cargo build --release --locked
 ```
 
-CI 在 Windows runner 上运行 fmt、clippy、test 和 release build，
+CI 在 Windows runner 上运行 fmt、clippy、test 和 release build，并额外构建安装器
+artifact；另有 Rust 1.92 的 MSRV 检查和 `cargo-deny` 依赖许可证/安全公告检查，
 见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)。
 
 素材生成脚本：
@@ -188,7 +213,9 @@ CI 在 Windows runner 上运行 fmt、clippy、test 和 release build，
 - `tools/prepare_assets.ps1`：生成 Gum Bot / Mimic 透明图集，以及由 Last Tick 原图裁剪的紧凑图集
 - `tools/build_exe_icon.ps1`：生成多分辨率 exe 图标
 - `tools/build_readme_preview.ps1`：生成 README 预览图
-- `tools/package_release.ps1`：构建并打包完整 release zip
+- `tools/build_installer_images.ps1`：生成安装向导品牌图
+- `tools/package_installer.ps1`：构建并打包 Windows 安装器（需要 Inno Setup）
+- `tools/package_release.ps1`：构建本地便携 zip（不随 Release 发布）
 
 测试覆盖配置往返/原子保存/损坏备份、日志轮转、行为状态机、窄工作区、气泡选择/命中、
 音效有限性、动画剪辑边界、单实例路径等；GUI 集成、多显示器 DPI 和长时间浸泡仍需手动验收。
@@ -230,15 +257,17 @@ Last Tick 黑猫素材按仓库所有者要求保留并接入角色选择；若�
 
 ## FAQ / 卸载
 
-- **SmartScreen 提示未知发布者**：当前 exe 未签名；确认来源后选择“更多信息 → 仍要运行”。
+- **SmartScreen 提示未知发布者**：当前安装器和 exe 都未签名；确认来源后选择“更多信息 → 仍要运行”。
 - **没有声音**：检查托盘“音效”开关、系统默认输出设备；切换设备后程序会自动重连，仍无声时查看日志中的音频错误。
 - **托盘图标不见了**：Windows 可能把它收进了溢出区；程序本身仍在运行，可再次启动 exe 召回。
 - **怎么摸头/逗它玩**：在宠物的上半身按住约 0.7 秒是摸头，松手后好感度 +1；右键菜单或托盘菜单里的「逗它玩」会开启 20 秒追鼠标模式，再点一次「别逗了」可提前结束。
 - **好感度和成就**：每只宠物的好感度独立保存，心情会显示在托盘 tooltip；成就解锁时会弹专属气泡。
 - **全屏时宠物不见了**：默认开启「全屏时隐藏」，这是有意让位给游戏/全屏视频；想让它一直显示，可在托盘或右键菜单关闭「全屏时隐藏」。
 - **多显示器/DPI**：宠物会按当前显示器 DPI 换算大小；跨屏可能有一次短暂重建。
-- **卸载**：退出程序，删除 exe；删除 `%APPDATA%\desk-pet`；如开启过开机自启，删除
-  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\desk-pet`。
+- **卸载**：先从托盘菜单退出 DeskPet，再打开 Windows 设置 → 应用 → DeskPet，
+  或运行安装目录里的 `unins000.exe`。卸载器检测到 DeskPet 仍在运行时会提示先退出。
+  卸载会清理程序、快捷方式和开机自启项，但保留 `%APPDATA%\desk-pet` 里的配置、好感度和成就；
+  如需彻底清除，手动删除该目录。
 
 ## 贡献
 
@@ -272,7 +301,7 @@ Last Tick 黑猫素材按仓库所有者要求保留并接入角色选择；若�
 
 ## Roadmap
 
-- 安装包与代码签名
+- 代码签名
 - 全局热键
 - 更多互动与可选皮肤
 

@@ -2,40 +2,16 @@ $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
 Push-Location $Root
 try {
-    $cargo = Get-Content (Join-Path $Root 'Cargo.toml') -Raw
-    $version = [regex]::Match($cargo, '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
-    if (-not $version) { throw 'could not read package version from Cargo.toml' }
+    . (Join-Path $PSScriptRoot 'release_common.ps1')
 
-    $exe = Join-Path $Root 'target/release/desk-pet.exe'
-    $dist = Join-Path $Root 'dist'
-    $stage = Join-Path $dist "desk-pet-v$version-windows-x64"
-    $zip = "$stage.zip"
+    $version = Get-DeskPetVersion $Root
 
     cargo build --release --locked
     if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
-    if (-not (Test-Path $exe)) { throw "missing $exe" }
 
-    Remove-Item -Recurse -Force $stage, $zip -ErrorAction SilentlyContinue
-    New-Item -ItemType Directory -Force -Path $stage | Out-Null
-    New-Item -ItemType Directory -Force -Path (Join-Path $stage 'licenses') | Out-Null
-    New-Item -ItemType Directory -Force -Path (Join-Path $stage 'assets') | Out-Null
-    New-Item -ItemType Directory -Force -Path (Join-Path $stage 'docs') | Out-Null
-
-    Copy-Item $exe (Join-Path $stage 'desk-pet.exe')
-    Copy-Item (Join-Path $Root 'README.md') $stage
-    Copy-Item (Join-Path $Root 'LICENSE') $stage
-    Copy-Item (Join-Path $Root 'THIRD_PARTY_NOTICES.md') $stage
-    Copy-Item (Join-Path $Root 'CHANGELOG.md') $stage
-    Copy-Item (Join-Path $Root 'CONTRIBUTING.md') $stage
-    Copy-Item (Join-Path $Root 'SECURITY.md') $stage
-    Copy-Item (Join-Path $Root 'assets/CREDITS.md') (Join-Path $stage 'assets/CREDITS.md')
-    Copy-Item (Join-Path $Root 'docs/preview.png') (Join-Path $stage 'docs/preview.png')
-
-    Copy-Item (Join-Path $Root 'assets/fonts/OFL-SmileySans.txt') (Join-Path $stage 'licenses/OFL-SmileySans.txt')
-    Copy-Item (Join-Path $Root 'assets/pets/gumbot/LICENSE.txt') (Join-Path $stage 'licenses/GumBot-CC0.txt')
-    Copy-Item (Join-Path $Root 'assets/pets/mimic/LICENSE.txt') (Join-Path $stage 'licenses/Mimic-CC0.txt')
-    Copy-Item (Join-Path $Root 'assets/pets/lasttick64/LICENSE.txt') (Join-Path $stage 'licenses/LastTick-LICENSE.txt')
-
+    $stage = New-DeskPetStage -Root $Root -Version $version
+    $zip = Join-Path $Root "dist/DeskPet-v$version-portable-x64.zip"
+    Remove-Item -Force $zip -ErrorAction SilentlyContinue
     Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -CompressionLevel Optimal
     Write-Output "created $zip"
 } finally {

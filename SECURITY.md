@@ -1,6 +1,6 @@
 # Security
 
-desk-pet does not use the network, telemetry, or automatic updates. It runs with
+DeskPet does not use the network, telemetry, or automatic updates. It runs with
 the current user's privileges and only writes local configuration/log files.
 
 ## Reporting
@@ -15,4 +15,5 @@ the current user's privileges and only writes local configuration/log files.
 
 - Settings live in `%APPDATA%\desk-pet\`.
 - Enabling autostart writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\desk-pet`.
-- The exe is currently unsigned; verify the source before running release builds.
+- The installer and exe are currently unsigned; verify downloads against the
+  release `.sha256` file before running them.

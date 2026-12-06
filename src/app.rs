@@ -7,7 +7,7 @@ use crate::{App, AppEvent};
 
 use crate::audio::{Audio, Sound};
 use crate::bubble::{BubbleBank, BubbleImage, BubbleKind};
-use crate::config::Config;
+use crate::config::{self, Config};
 use crate::particles::{ParticleKind, Particles};
 use crate::pet::{self, Pet, PetEvent};
 use crate::platform::windows::{
@@ -44,7 +44,7 @@ const PLAY_COOLDOWN: Duration = Duration::from_secs(20);
 
 pub fn run() {
     if let Err(err) = run_inner() {
-        logging::error(&format!("desk-pet stopped unexpectedly: {err:#}"));
+        logging::error(&format!("DeskPet stopped unexpectedly: {err:#}"));
         show_fatal_box(&format!("{err:#}"));
     }
 }
@@ -53,7 +53,7 @@ fn run_inner() -> Result<()> {
     let Some(mut single_instance) = single_instance::acquire()? else {
         if !single_instance::request_recall() {
             show_fatal_box(
-                "desk-pet 已经在运行，但无法召回已有实例。
+                "DeskPet 已经在运行，但无法召回已有实例。
                  如果它以管理员权限启动，请用同样的权限再试一次。",
             );
         }
@@ -138,7 +138,7 @@ impl ApplicationHandler<AppEvent> for App {
             return;
         }
         if let Err(err) = self.start(event_loop) {
-            let message = format!("desk-pet failed to start: {err:#}");
+            let message = format!("DeskPet failed to start: {err:#}");
             logging::error(&message);
             show_fatal_box(&message);
             event_loop.exit();
@@ -251,7 +251,7 @@ impl App {
         );
 
         let attributes = Window::default_attributes()
-            .with_title("desk-pet")
+            .with_title("DeskPet")
             .with_decorations(false)
             .with_resizable(false)
             .with_visible(false)
@@ -934,6 +934,16 @@ impl App {
                     }
                 }
             }
+            TrayAction::OpenConfigDir => {
+                let dir = config::config_dir();
+                if let Err(err) = std::fs::create_dir_all(&dir) {
+                    logging::warn(&format!("failed to create config dir: {err:#}"));
+                }
+                match std::process::Command::new("explorer.exe").arg(&dir).spawn() {
+                    Ok(_) => logging::info(&format!("opened config dir {}", dir.display())),
+                    Err(err) => logging::warn(&format!("failed to open config dir: {err:#}")),
+                }
+            }
             TrayAction::About => self.show_about_box(),
             TrayAction::Play => self.toggle_play(),
             TrayAction::Quit => {
@@ -1578,7 +1588,7 @@ fn bubble_alpha_hit(
 #[cfg(windows)]
 fn show_fatal_box(message: &str) {
     let text: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
-    let title: Vec<u16> = "desk-pet failed".encode_utf16().chain(Some(0)).collect();
+    let title: Vec<u16> = "DeskPet failed".encode_utf16().chain(Some(0)).collect();
     unsafe {
         MessageBoxW(
             None,
@@ -1612,7 +1622,7 @@ fn about_text() -> String {
     };
     format!(
         concat!(
-            "desk-pet {}
+            "DeskPet {}
 
 ",
             "一台成精的小电视、一只宝箱怪，或一只倒着走的黑猫。
@@ -1633,11 +1643,11 @@ fn about_text() -> String {
 
 #[cfg(windows)]
 fn confirm_exit_without_tray() -> bool {
-    let text: Vec<u16> = "托盘菜单不可用。\n\n点击“确定”退出 desk-pet，点击“取消”继续运行。"
+    let text: Vec<u16> = "托盘菜单不可用。\n\n点击“确定”退出 DeskPet，点击“取消”继续运行。"
         .encode_utf16()
         .chain(Some(0))
         .collect();
-    let title: Vec<u16> = "desk-pet".encode_utf16().chain(Some(0)).collect();
+    let title: Vec<u16> = "DeskPet".encode_utf16().chain(Some(0)).collect();
     unsafe {
         MessageBoxW(
             None,
@@ -1769,7 +1779,7 @@ mod tests {
     #[test]
     fn about_text_contains_project_metadata() {
         let text = about_text();
-        assert!(text.contains("desk-pet"));
+        assert!(text.starts_with("DeskPet"));
         assert!(text.contains("gaozelov"));
         assert!(text.contains("github.com/gaoyzelov/desk-pet"));
         assert!(text.contains("Apache-2.0"));

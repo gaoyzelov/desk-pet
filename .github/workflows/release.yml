@@ -28,6 +28,10 @@ jobs:
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
 
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+
       - name: Verify tag matches Cargo.toml
         shell: pwsh
         run: |
@@ -49,7 +53,7 @@ jobs:
 
       - name: Package
         shell: pwsh
-        run: ./tools/package_release.ps1
+        run: ./tools/package_installer.ps1
 
       - name: Upload release asset
         if: github.event_name == 'push'
@@ -60,13 +64,32 @@ jobs:
           $tag = $env:GITHUB_REF_NAME
           $cargo = Get-Content Cargo.toml -Raw
           $version = [regex]::Match($cargo, '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
-          $zip = "dist/desk-pet-v$version-windows-x64.zip"
-          if (-not (Test-Path $zip)) { throw "missing $zip" }
+          $setup = "dist/DeskPet-v$version-setup-x64.exe"
+          $checksum = "$setup.sha256"
+          if (-not (Test-Path $setup)) { throw "missing $setup" }
+          if (-not (Test-Path $checksum)) { throw "missing $checksum" }
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+
+          $lines = @(
+            '## 安装',
+            '',
+            ('- 下载 `DeskPet-v{0}-setup-x64.exe`' -f $version),
+            '- 双击安装，无需管理员权限；默认安装到 `%LOCALAPPDATA%\Programs\DeskPet`',
+            '- SmartScreen 提示未知发布者时，选择「更多信息 → 仍要运行」',
+            '',
+            '## 校验',
+            '',
+            ('SHA256: `{0}`' -f $hash),
+            '',
+            '完整变更见 [CHANGELOG.md](https://github.com/gaoyzelov/desk-pet/blob/main/CHANGELOG.md)。'
+          )
+          $notesFile = "dist/release-notes.md"
+          ($lines -join "`n") | Set-Content -Path $notesFile -Encoding utf8
 
           gh release view $tag 2>$null | Out-Null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --title $tag --generate-notes
+            gh release create $tag --title "DeskPet v$version" --notes-file $notesFile
             if ($LASTEXITCODE -ne 0) { throw "failed to create release $tag" }
           }
-          gh release upload $tag $zip --clobber
-          if ($LASTEXITCODE -ne 0) { throw "failed to upload $zip" }
+          gh release upload $tag $setup $checksum --clobber
+          if ($LASTEXITCODE -ne 0) { throw "failed to upload release assets" }

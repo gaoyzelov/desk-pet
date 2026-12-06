@@ -29,7 +29,7 @@ $subFont = [System.Drawing.Font]::new('Segoe UI', 23, [System.Drawing.FontStyle]
 $labelFont = [System.Drawing.Font]::new('Microsoft YaHei UI', 17, [System.Drawing.FontStyle]::Bold)
 $white = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(255, 250, 247, 235))
 $muted = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(255, 184, 190, 202))
-$g.DrawString('desk-pet', $titleFont, $white, 60, 50)
+$g.DrawString('DeskPet', $titleFont, $white, 60, 50)
 $g.DrawString('A quirky Windows desktop pet.  Three characters.  Zero chill.', $subFont, $muted, 64, 145)
 
 $icon = [System.Drawing.Image]::FromFile((Join-Path $Root 'target/icon-256.png'))

@@ -19,13 +19,13 @@ fn main() {
     {
         let mut resource = winresource::WindowsResource::new();
         resource.set_icon("assets/icon.ico");
-        resource.set("ProductName", "desk-pet");
-        resource.set("FileDescription", "desk-pet");
+        resource.set("ProductName", "DeskPet");
+        resource.set("FileDescription", "DeskPet");
         resource.set("CompanyName", "gaozelov");
-        resource.set("InternalName", "desk-pet");
+        resource.set("InternalName", "DeskPet");
         resource.set("Comments", "A quirky animated desktop pet for Windows");
         resource.set("LegalCopyright", "Copyright (c) 2026 gaozelov");
-        resource.set("OriginalFilename", "desk-pet.exe");
+        resource.set("OriginalFilename", "DeskPet.exe");
         if let Err(err) = resource.compile() {
             panic!("failed to compile Windows resources: {err}");
         }
