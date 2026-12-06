@@ -5,10 +5,10 @@
 [![Platform: Windows 10/11 x64](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6.svg)]()
 [![MSRV: Rust 1.92+](https://img.shields.io/badge/rust-1.92%2B-orange.svg)](Cargo.toml)
 
-一台常驻 Windows 桌面的小电视、一只宝箱怪，或一只倒着走的黑猫。抽象、搞怪、贱兮兮。
+一台常驻 Windows 桌面的小电视、一只宝箱怪、一只倒着走的黑猫，或一颗薄荷团子。抽象、搞怪、贱兮兮。
 
 > A quirky, transparent Windows desktop pet built with Rust, `winit` and a CPU
-> software renderer. Three selectable characters, synthesized voices and a lot of
+> software renderer. Four selectable characters, synthesized voices and a lot of
 > attitude. Windows 10/11 x64 only.
 
 ![DeskPet preview](docs/preview.png)
@@ -20,10 +20,11 @@ DeskPet 是一个常驻桌面的像素宠物。它没有任务栏图标，透明
 
 仓库名仍为 `desk-pet`，安装后的产品名是 **DeskPet**。
 
-目前提供三只可切换角色：
+目前提供四只可切换角色（全新安装默认**薄荷团子**）：
 
 | 角色 | 风格 | 说明 |
 |---|---|---|
+| **薄荷团子 Mint Dango** | 默认角色、软糯、凉凉的嘴毒 | 合成薄荷铃音、软糯气声 |
 | **Gum Bot 小电视** | 电子、故障、meta | 电子蜂鸣、静电、断电声 |
 | **Mimic 宝箱怪** | 贪吃、贱、会咬人 | 木质吱呀、咬合、闷响 |
 | **Last Tick 黑猫** | 初版角色、倒着走 | 合成喵叫、哈气、抓挠 |
@@ -32,7 +33,7 @@ DeskPet 是一个常驻桌面的像素宠物。它没有任务栏图标，透明
 
 - 透明、置顶、无任务栏图标的桌面宠物窗口（分层窗口 + `UpdateLayeredWindow`）
 - 纯 CPU 软件渲染，无额外显存占用
-- 三只可切换宠物，每只有独立动画、中文/符号台词和程序化音色
+- 四只可切换宠物，每只有独立动画、中文/符号台词和程序化音色；全新安装默认薄荷团子
 - 待机、走路、睡觉、拖拽、甩飞、落地、反应等行为
 - **逗它玩**：菜单开启 20 秒追鼠标模式，宠物会追着光标跑、扑上去并嘴硬
 - **摸头**：按住宠物上半身 0.7 秒算摸头，会冒爱心；普通位置仍是戳
@@ -64,7 +65,7 @@ DeskPet 是一个常驻桌面的像素宠物。它没有任务栏图标，透明
 ### 方式一：安装版（推荐）
 
 从 [Releases](https://github.com/gaoyzelov/desk-pet/releases) 下载最新的
-`DeskPet-v0.1.6-setup-x64.exe`。
+`DeskPet-v0.1.7-setup-x64.exe`。
 
 1. 双击安装，无需管理员权限；默认安装到 `%LOCALAPPDATA%\Programs\DeskPet`；
 2. 安装时可勾选开机自启（默认不勾）和桌面快捷方式（默认不勾）；
@@ -77,7 +78,7 @@ DeskPet 是一个常驻桌面的像素宠物。它没有任务栏图标，透明
 下载后可以校验安装包：
 
 ```powershell
-Get-FileHash .\DeskPet-v0.1.6-setup-x64.exe -Algorithm SHA256
+Get-FileHash .\DeskPet-v0.1.7-setup-x64.exe -Algorithm SHA256
 ```
 
 与 Release 附带的 `.sha256` 文件对比即可。
@@ -128,7 +129,7 @@ cargo run --release --locked
 以下为示例（`base_dpi` 第一次运行后会写入实际值）：
 
 ```toml
-pet = "gum_bot"
+pet = "mint_dango"
 quiet = false
 sound = true
 volume = 1
@@ -146,7 +147,7 @@ last_y = 1716
 
 | 键 | 默认 | 取值 | 说明 |
 |---|---|---|---|
-| `pet` | `gum_bot` | `gum_bot` / `mimic` / `last_tick` | 当前宠物 |
+| `pet` | `mint_dango` | `mint_dango` / `gum_bot` / `mimic` / `last_tick` | 当前宠物；全新安装默认 `mint_dango` |
 | `quiet` | `false` | bool | 闭嘴模式，只关气泡 |
 | `sound` | `true` | bool | 音效开关 |
 | `volume` | `1` | `0` / `1` / `2` | 低/中/高，实际增益约 0.35 / 0.7 / 1.0 |
@@ -201,7 +202,7 @@ main.rs → desk_pet::run() → app.rs 事件循环
 | `src/effect.rs` | 渲染后的 tint/squash/glitch 后处理 |
 | `src/environment.rs` | CPU/电池/连续活跃采样、阈值与限频 |
 | `src/surface.rs` | 桌面/窗口顶边的行走范围与落地高度 |
-| `src/species.rs` | 三只宠物及各自动画剪辑 |
+| `src/species.rs` | 四只宠物及各自动画剪辑 |
 | `src/assets.rs` | 精灵表解码、裁剪、行/列校验 |
 | `src/bubble.rs` / `src/bubble_lines.rs` | 气泡渲染与按角色分组的台词池 |
 | `src/render/cpu.rs` | CPU 软件渲染 |
@@ -235,6 +236,7 @@ DPI 仍需手动验收。
 - `tools/build_installer_images.ps1`：生成安装向导品牌图
 - `tools/package_installer.ps1`：构建并打包 Windows 安装器（需要 Inno Setup）
 - `tools/package_release.ps1`：构建本地便携 zip（不随 Release 发布）
+- `examples/build_mint_atlas.rs`：从薄荷团子概念图重新生成运行时图集（`cargo run --example build_mint_atlas`）
 
 测试覆盖配置往返/原子保存/损坏备份、日志轮转、行为状态机、窄工作区、气泡选择/命中、
 音效有限性、动画剪辑边界、单实例路径等；GUI 集成、多显示器 DPI 和长时间浸泡仍需手动验收。
@@ -243,6 +245,7 @@ DPI 仍需手动验收。
 
 | 素材 | 作者 | 许可 | 运行时使用 |
 |---|---|---|---|
+| Mint Dango 薄荷团子 | gaozelov（AI 生成） | 项目自有素材；无额外第三方限制 | 是（默认） |
 | Gum Bot | GrafxKid | CC0 1.0 | 是 |
 | Mimic | LuizMelo | CC0 1.0 | 是 |
 | Last Tick 黑猫 | Last tick | 作者条款：禁止以文件形式再分发 | 是（`sprites.png`，由 black.png 裁剪；ginger/white 仅存档） |
@@ -280,6 +283,7 @@ Last Tick 黑猫素材按仓库所有者要求保留并接入角色选择；若�
 - **SmartScreen 提示未知发布者**：当前安装器和 exe 都未签名；确认来源后选择“更多信息 → 仍要运行”。
 - **没有声音**：检查托盘“音效”开关、系统默认输出设备；切换设备后程序会自动重连，仍无声时查看日志中的音频错误。
 - **托盘图标不见了**：Windows 可能把它收进了溢出区；程序本身仍在运行，可再次启动 exe 召回。
+- **默认宠物**：全新安装默认是薄荷团子；已有配置会保留你当前选择的角色，可在「宠物 → 角色」切换。
 - **怎么摸头/逗它玩**：在宠物的上半身按住约 0.7 秒是摸头；右键菜单或托盘菜单里的「逗它玩」会开启 20 秒追鼠标模式，再点一次「别逗了」可提前结束。
 - **捣蛋模式**：默认开启。长时间没有鼠标/键盘输入时，宠物可能偷拽光标或趴在光标上；任何真实输入都会立刻中止。可在「行为 → 允许捣蛋」关闭。
 - **环境感知**：默认开启。CPU 高负载、低电量、连续活跃过久会触发吐槽，带冷却；可在「行为 → 环境感知」关闭。只读取聚合状态，不读取进程名或内容。

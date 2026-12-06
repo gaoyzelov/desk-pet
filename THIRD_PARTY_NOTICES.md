@@ -12,6 +12,7 @@ It does not relicense bundled third-party artwork or fonts.
 
 | Asset | Author | License | Runtime use / notes |
 |---|---|---|---|
+| Mint Dango sprites | gaozelov (AI-generated) | Project artwork; no additional third-party restrictions | Default pet; runtime sheet `assets/pets/mintdango/sprites.png`, source sheets under `assets/pets/mintdango/source/` |
 | Gum Bot sprites | GrafxKid | CC0 1.0 | Used by the Gum Bot pet. Source: https://opengameart.org/content/gum-bot-sprites |
 | Mimic sprites | LuizMelo | CC0 1.0 | Used by the Mimic pet. Source: https://luizmelo.itch.io/monsters-creatures-fantasy-2 |
 | Last Tick cat sprites | Last tick | Author terms; raw-file redistribution prohibited | `sprites.png` (generated from `black.png`) is used by the Last Tick pet; `ginger.png` and `white.png` are archived only. Source: https://last-tick.itch.io/animated-pixel-cats-64x64 |

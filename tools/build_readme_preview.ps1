@@ -30,7 +30,7 @@ $labelFont = [System.Drawing.Font]::new('Microsoft YaHei UI', 17, [System.Drawin
 $white = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(255, 250, 247, 235))
 $muted = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(255, 184, 190, 202))
 $g.DrawString('DeskPet', $titleFont, $white, 60, 50)
-$g.DrawString('A quirky Windows desktop pet.  Three characters.  Zero chill.', $subFont, $muted, 64, 145)
+$g.DrawString('A quirky Windows desktop pet.  Four characters.  Zero chill.', $subFont, $muted, 64, 145)
 
 $icon = [System.Drawing.Image]::FromFile((Join-Path $Root 'target/icon-256.png'))
 $g.DrawImage($icon, 64, 230, 190, 190)
@@ -38,11 +38,12 @@ $icon.Dispose()
 
 $yellow = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(255, 255, 232, 140))
 $darkPen = [System.Drawing.Pen]::new([System.Drawing.Color]::FromArgb(255, 28, 28, 30), 4)
-$cardX = 300
+$cardX = 280
 $cardY = 250
-$cardSize = 180
-$cardGap = 55
+$cardSize = 150
+$cardGap = 30
 $cards = @(
+    @{ Name = 'Mint Dango'; Sheet = 'assets/pets/mintdango/sprites.png'; Row = 0; CellW = 144; CellH = 144; CropX = 12; CropY = 12; CropW = 120; CropH = 124 },
     @{ Name = 'Gum Bot'; Sheet = 'assets/pets/gumbot/sprites.png'; Row = 0; CellW = 32; CellH = 32; CropX = 7; CropY = 13; CropW = 18; CropH = 19 },
     @{ Name = 'Mimic'; Sheet = 'assets/pets/mimic/sprites.png'; Row = 4; CellW = 96; CellH = 64; CropX = 28; CropY = 14; CropW = 48; CropH = 40 },
     @{ Name = 'Last Tick'; Sheet = 'assets/pets/lasttick64/sprites.png'; Row = 4; CellW = 64; CellH = 64; CropX = 10; CropY = 10; CropW = 44; CropH = 44 }

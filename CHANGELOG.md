@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.1.7] - 2026-12-06
+
+### Added
+
+- Mint Dango (薄荷团子) as the fourth selectable pet, with its own animation
+  atlas, synthesized voice, speech lines, random acts and puddle form.
+- The artwork is AI-generated concept art provided by the project owner and
+  extracted into a compact 6x12 sprite sheet.
+
+### Changed
+
+- Fresh installs now default to Mint Dango. Existing configuration files keep
+  their currently selected pet.
+- The tray/context pet submenu lists all four pets.
+- Version bumped to 0.1.7.
+
 ## [0.1.6] - 2026-12-06
 
 ### Removed

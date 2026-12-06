@@ -3,14 +3,16 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::anim::Clip;
 
 /// The selectable desktop pets. Gum Bot and Mimic use CC0 source art; the
-/// original Last Tick cat is license-restricted (see assets/CREDITS.md).
+/// original Last Tick cat is license-restricted, and Mint Dango is
+/// project-owned AI-generated artwork (see assets/CREDITS.md).
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PetKind {
-    #[default]
     GumBot,
     Mimic,
     LastTick,
+    #[default]
+    MintDango,
 }
 
 impl<'de> Deserialize<'de> for PetKind {
@@ -20,9 +22,11 @@ impl<'de> Deserialize<'de> for PetKind {
     {
         let value = String::deserialize(deserializer)?;
         Ok(match value.as_str() {
+            "mint_dango" | "mint" | "dango" => Self::MintDango,
             "mimic" => Self::Mimic,
             "last_tick" | "lasttick" | "cat" => Self::LastTick,
-            _ => Self::GumBot,
+            "gum_bot" | "gumbot" => Self::GumBot,
+            _ => Self::default(),
         })
     }
 }
@@ -33,6 +37,7 @@ impl PetKind {
             Self::GumBot => "小电视",
             Self::Mimic => "宝箱怪",
             Self::LastTick => "黑猫",
+            Self::MintDango => "薄荷团子",
         }
     }
 
@@ -44,6 +49,7 @@ impl PetKind {
             Self::GumBot => 2.5,
             Self::Mimic => 1.0,
             Self::LastTick => 1.0,
+            Self::MintDango => 0.45,
         }
     }
 
@@ -52,6 +58,7 @@ impl PetKind {
             Self::GumBot => GUM_BOT,
             Self::Mimic => MIMIC,
             Self::LastTick => LAST_TICK,
+            Self::MintDango => MINT_DANGO,
         }
     }
 }
@@ -157,13 +164,37 @@ const LAST_TICK: PetAnimations = PetAnimations {
     dead: Clip::new(6, 2, 2.0, false),
 };
 
+// Mint Dango compact sheet: 6x12 cells of 144x144. The frames are packed from
+// the AI-generated concept art; row 2 and row 5 are mirrored walk/jump rows.
+const MINT_DANGO: PetAnimations = PetAnimations {
+    idle: Clip::new(0, 5, 8.0, true),
+    walk_left: Clip::new(1, 5, 10.0, true),
+    walk_right: Clip::new(2, 5, 10.0, true),
+    sleep_left: Clip::new(3, 4, 2.0, true),
+    sleep_right: Clip::new(3, 4, 2.0, true),
+    jump_left: Clip::new(4, 5, 10.0, true),
+    jump_right: Clip::new(5, 5, 10.0, true),
+    drag: Clip::new(6, 2, 8.0, true),
+    land: Clip::new(7, 5, 12.0, false),
+    hiss: Clip::new(7, 5, 8.0, false),
+    yawn: Clip::new(8, 4, 6.0, false),
+    meow: Clip::new(11, 6, 8.0, false),
+    scratch: Clip::new(9, 6, 12.0, false),
+    dead: Clip::new(10, 4, 4.0, false),
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn every_profile_has_a_usable_idle_clip() {
-        for kind in [PetKind::GumBot, PetKind::Mimic, PetKind::LastTick] {
+        for kind in [
+            PetKind::GumBot,
+            PetKind::Mimic,
+            PetKind::LastTick,
+            PetKind::MintDango,
+        ] {
             let animations = kind.animations();
             assert!(animations.idle.frames > 0);
             assert!(animations.dead.frames > 0);

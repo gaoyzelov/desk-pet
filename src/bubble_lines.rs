@@ -543,6 +543,106 @@ pub const LINES: &[(PetKind, BubbleKind, &str)] = &[
         "摸头请按住，\n本喵考虑一下",
     ),
     (PetKind::LastTick, BubbleKind::Onboard, "菜单里有\n“逗它玩”"),
+    // ------------------------------------------------------------ Mint Dango
+    (PetKind::MintDango, BubbleKind::Moonwalk, "倒着滚\n也算走路"),
+    (
+        PetKind::MintDango,
+        BubbleKind::Moonwalk,
+        "薄荷味倒车\n请注意",
+    ),
+    (PetKind::MintDango, BubbleKind::Poke, "？"),
+    (PetKind::MintDango, BubbleKind::Poke, "别戳，\n会漏馅"),
+    (PetKind::MintDango, BubbleKind::Poke, "再戳就\n变薄荷酱"),
+    (PetKind::MintDango, BubbleKind::Flirty, "♪"),
+    (PetKind::MintDango, BubbleKind::Flirty, "你闻起来\n像薄荷"),
+    (
+        PetKind::MintDango,
+        BubbleKind::Flirty,
+        "靠这么近，\n想被凉一下？",
+    ),
+    (PetKind::MintDango, BubbleKind::Cheeky, "……"),
+    (
+        PetKind::MintDango,
+        BubbleKind::Cheeky,
+        "你急了？\n我先凉快会儿",
+    ),
+    (PetKind::MintDango, BubbleKind::Cheeky, "就这？\n还没我弹"),
+    (PetKind::MintDango, BubbleKind::Angry, "！"),
+    (PetKind::MintDango, BubbleKind::Angry, "再戳就\n薄荷爆汁"),
+    (PetKind::MintDango, BubbleKind::Angry, "团子也有\n脾气的"),
+    (PetKind::MintDango, BubbleKind::Drag, "放我下来，\n会变形"),
+    (PetKind::MintDango, BubbleKind::Drag, "轻点，\n馅要掉了"),
+    (PetKind::MintDango, BubbleKind::Fall, "薄荷团子\n自由落体中"),
+    (PetKind::MintDango, BubbleKind::Fall, "要摔成\n薄荷饼了"),
+    (PetKind::MintDango, BubbleKind::Sleep, "Zzz"),
+    (PetKind::MintDango, BubbleKind::Sleep, "凉凉地\n睡一会儿"),
+    (PetKind::MintDango, BubbleKind::Sleep, "别吵，\n在冷藏"),
+    (PetKind::MintDango, BubbleKind::Dead, "×_×"),
+    (PetKind::MintDango, BubbleKind::Dead, "已化成一滩\n薄荷水"),
+    (PetKind::MintDango, BubbleKind::Dead, "没气了，\n但还有点凉"),
+    (PetKind::MintDango, BubbleKind::Night, "夜深了，\n薄荷也困"),
+    (PetKind::MintDango, BubbleKind::Night, "别熬了，\n会变苦"),
+    (
+        PetKind::MintDango,
+        BubbleKind::Onboard,
+        "右键有菜单，\n别捏我",
+    ),
+    (PetKind::MintDango, BubbleKind::Onboard, "托盘里\n还有一颗"),
+    (PetKind::MintDango, BubbleKind::Idle, "本团正在\n放凉"),
+    (PetKind::MintDango, BubbleKind::Idle, "你忙你的，\n我滚我的"),
+    (PetKind::MintDango, BubbleKind::Idle, "薄荷味\n已充满"),
+    (PetKind::MintDango, BubbleKind::Pet, "再摸就\n化给你看"),
+    (
+        PetKind::MintDango,
+        BubbleKind::Pet,
+        "手法不错，\n赏你一口凉气",
+    ),
+    (PetKind::MintDango, BubbleKind::Play, "追上你\n就咬一口"),
+    (PetKind::MintDango, BubbleKind::Play, "别跑，\n薄荷团子来了"),
+    (PetKind::MintDango, BubbleKind::Act, "看好了，\n团子会动"),
+    (PetKind::MintDango, BubbleKind::Act, "才艺表演，\n不收薄荷"),
+    (PetKind::MintDango, BubbleKind::Form, "我摊开了，\n别踩"),
+    (PetKind::MintDango, BubbleKind::Form, "这是液体，\n不是漏馅"),
+    (PetKind::MintDango, BubbleKind::Prank, "光标凉凉的，\n正好"),
+    (PetKind::MintDango, BubbleKind::Prank, "借你鼠标\n滚一圈"),
+    (PetKind::MintDango, BubbleKind::Prank, "别动，\n在偷凉"),
+    (PetKind::MintDango, BubbleKind::EnvCpu, "你风扇\n吹得我发凉"),
+    (
+        PetKind::MintDango,
+        BubbleKind::EnvCpu,
+        "电脑要熟了，\n团子要化了",
+    ),
+    (
+        PetKind::MintDango,
+        BubbleKind::EnvBattery,
+        "快没电了，\n先冷藏",
+    ),
+    (
+        PetKind::MintDango,
+        BubbleKind::EnvBattery,
+        "电量低，\n团子也蔫",
+    ),
+    (
+        PetKind::MintDango,
+        BubbleKind::EnvTired,
+        "你忙太久了，\n团子都凉了",
+    ),
+    (
+        PetKind::MintDango,
+        BubbleKind::EnvTired,
+        "歇会儿，\n让我弹一下",
+    ),
+    (PetKind::MintDango, BubbleKind::Perch, "窗台凉快，\n归我了"),
+    (
+        PetKind::MintDango,
+        BubbleKind::Perch,
+        "高处风景好，\n就是有点冷",
+    ),
+    (
+        PetKind::MintDango,
+        BubbleKind::Perch,
+        "别关窗，\n我还没晾够",
+    ),
     // ------------------------------------------------------------ v0.1.6 antics
     (PetKind::GumBot, BubbleKind::Act, "看好了，\n只表演一次"),
     (PetKind::GumBot, BubbleKind::Act, "本机的才艺\n是要收费的"),
@@ -758,7 +858,12 @@ mod tests {
 
     #[test]
     fn every_pet_has_lines_for_every_bubble_kind() {
-        for pet in [PetKind::GumBot, PetKind::Mimic, PetKind::LastTick] {
+        for pet in [
+            PetKind::GumBot,
+            PetKind::Mimic,
+            PetKind::LastTick,
+            PetKind::MintDango,
+        ] {
             for kind in all_kinds() {
                 assert!(
                     LINES

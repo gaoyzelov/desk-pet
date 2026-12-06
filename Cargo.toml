@@ -1,6 +1,6 @@
 [package]
 name = "desk-pet"
-version = "0.1.6"
+version = "0.1.7"
 edition = "2024"
 rust-version = "1.92"
 description = "DeskPet - a quirky animated desktop pet for Windows"

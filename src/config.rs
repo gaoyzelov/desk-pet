@@ -42,7 +42,7 @@ impl Default for Config {
             onboarded: false,
             scale: 4,
             base_dpi: 0,
-            pet: PetKind::GumBot,
+            pet: PetKind::default(),
             last_x: None,
             last_y: None,
         }
@@ -233,7 +233,7 @@ mod tests {
         assert!(!parsed.onboarded);
         assert_eq!(parsed.scale, 4);
         assert_eq!(parsed.base_dpi, 0);
-        assert_eq!(parsed.pet, PetKind::GumBot);
+        assert_eq!(parsed.pet, PetKind::MintDango);
         assert_eq!(parsed.last_x, None);
     }
 

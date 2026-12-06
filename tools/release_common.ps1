@@ -35,6 +35,7 @@ function New-DeskPetStage {
     Copy-Item (Join-Path $Root 'assets/pets/gumbot/LICENSE.txt') (Join-Path $stage 'licenses/GumBot-CC0.txt')
     Copy-Item (Join-Path $Root 'assets/pets/mimic/LICENSE.txt') (Join-Path $stage 'licenses/Mimic-CC0.txt')
     Copy-Item (Join-Path $Root 'assets/pets/lasttick64/LICENSE.txt') (Join-Path $stage 'licenses/LastTick-LICENSE.txt')
+    Copy-Item (Join-Path $Root 'assets/pets/mintdango/LICENSE.txt') (Join-Path $stage 'licenses/MintDango-LICENSE.txt')
 
     return $stage
 }

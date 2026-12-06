@@ -45,6 +45,10 @@ pub fn load_pet(kind: PetKind) -> Result<PetSheet> {
             const SHEET: &[u8] = include_bytes!("../assets/pets/lasttick64/sprites.png");
             load_sheet(SHEET, "lasttick64/sprites", 14, 13, 64, 64)?
         }
+        PetKind::MintDango => {
+            const SHEET: &[u8] = include_bytes!("../assets/pets/mintdango/sprites.png");
+            load_sheet(SHEET, "mintdango/sprites", 6, 12, 144, 144)?
+        }
     };
     validate_clips(kind, &sheet)?;
     if sheet.crop.x + sheet.crop.width > sheet.cell_width
@@ -171,7 +175,12 @@ mod tests {
     fn every_clip_frame_renders() {
         use std::rc::Rc;
 
-        for kind in [PetKind::GumBot, PetKind::Mimic, PetKind::LastTick] {
+        for kind in [
+            PetKind::GumBot,
+            PetKind::Mimic,
+            PetKind::LastTick,
+            PetKind::MintDango,
+        ] {
             let sheet = Rc::new(load_pet(kind).unwrap());
             let renderer = crate::render::CpuRenderer::new(64, 64, Rc::clone(&sheet)).unwrap();
             for (name, clip) in kind.animations().clips() {
@@ -188,7 +197,12 @@ mod tests {
 
     #[test]
     fn pet_sheets_load_with_body_sized_crops() {
-        for kind in [PetKind::GumBot, PetKind::Mimic, PetKind::LastTick] {
+        for kind in [
+            PetKind::GumBot,
+            PetKind::Mimic,
+            PetKind::LastTick,
+            PetKind::MintDango,
+        ] {
             let sheet = load_pet(kind).unwrap();
             eprintln!("{kind:?}: crop={:?}", sheet.crop);
             assert!(sheet.crop.width > 0);
@@ -205,6 +219,10 @@ mod tests {
                 PetKind::LastTick => {
                     assert_eq!((sheet.columns, sheet.rows), (14, 13));
                     assert_eq!((sheet.cell_width, sheet.cell_height), (64, 64));
+                }
+                PetKind::MintDango => {
+                    assert_eq!((sheet.columns, sheet.rows), (6, 12));
+                    assert_eq!((sheet.cell_width, sheet.cell_height), (144, 144));
                 }
             }
         }

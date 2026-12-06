@@ -102,7 +102,7 @@ impl Default for App {
             sheets: std::collections::HashMap::new(),
             bubbles: std::collections::HashMap::new(),
             bubble_scale: 1.0,
-            pet_kind: PetKind::GumBot,
+            pet_kind: PetKind::default(),
             last_zzz: Instant::now(),
             last_particles_active: false,
             sprite_size: (0, 0),

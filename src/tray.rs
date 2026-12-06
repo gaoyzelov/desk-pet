@@ -71,6 +71,7 @@ struct MenuParts {
     pet_gum: CheckMenuItem,
     pet_mimic: CheckMenuItem,
     pet_last_tick: CheckMenuItem,
+    pet_mint: CheckMenuItem,
     sound: CheckMenuItem,
     volume_low: CheckMenuItem,
     volume_medium: CheckMenuItem,
@@ -101,6 +102,7 @@ impl MenuParts {
         self.pet_mimic.set_checked(state.pet == PetKind::Mimic);
         self.pet_last_tick
             .set_checked(state.pet == PetKind::LastTick);
+        self.pet_mint.set_checked(state.pet == PetKind::MintDango);
         self.sound.set_checked(state.sound);
         self.volume_low.set_checked(state.volume == 0);
         self.volume_medium.set_checked(state.volume == 1);
@@ -226,7 +228,13 @@ fn build_menu(state: TrayState, tray: bool) -> Result<(Menu, MenuParts)> {
         pet_last_tick.id().clone(),
         TrayAction::SelectPet(PetKind::LastTick),
     ));
+    let pet_mint = CheckMenuItem::new("薄荷团子", true, state.pet == PetKind::MintDango, None);
+    actions.push((
+        pet_mint.id().clone(),
+        TrayAction::SelectPet(PetKind::MintDango),
+    ));
     let pet = Submenu::new("角色", true);
+    pet.append(&pet_mint).context("menu pet mint item")?;
     pet.append(&pet_gum).context("menu pet gum item")?;
     pet.append(&pet_mimic).context("menu pet mimic item")?;
     pet.append(&pet_last_tick)
@@ -320,6 +328,7 @@ fn build_menu(state: TrayState, tray: bool) -> Result<(Menu, MenuParts)> {
             pet_gum,
             pet_mimic,
             pet_last_tick,
+            pet_mint,
             sound,
             volume_low,
             volume_medium,

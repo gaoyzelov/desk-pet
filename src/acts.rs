@@ -13,6 +13,8 @@ pub enum ActKind {
     CatBeg,
     CatGroom,
     CatStretch,
+    MintWiggle,
+    MintRoll,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -20,6 +22,7 @@ pub enum FormKind {
     MimicDisguise,
     GumGlitch,
     CatLiquid,
+    MintPuddle,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -100,6 +103,20 @@ pub fn act_spec(kind: ActKind, facing_right: bool) -> ActSpec {
             bubble: BubbleKind::Act,
             sound: Some(Sound::Yawn),
         },
+        ActKind::MintWiggle => ActSpec {
+            clip: Clip::new(11, 6, 10.0, true),
+            duration: 2.4,
+            effect: SpriteEffect::default(),
+            bubble: BubbleKind::Act,
+            sound: Some(Sound::Meow),
+        },
+        ActKind::MintRoll => ActSpec {
+            clip: Clip::new(9, 6, 12.0, true),
+            duration: 1.8,
+            effect: SpriteEffect::default(),
+            bubble: BubbleKind::Act,
+            sound: Some(Sound::Speak),
+        },
     }
 }
 
@@ -132,6 +149,14 @@ pub fn form_spec(kind: FormKind) -> FormSpec {
             bubble: BubbleKind::Form,
             sound: Some(Sound::Yawn),
         },
+        FormKind::MintPuddle => FormSpec {
+            kind,
+            clip: Clip::new(0, 5, 6.0, true),
+            duration: 14.0,
+            effect: SpriteEffect::squashed(130, 60),
+            bubble: BubbleKind::Form,
+            sound: Some(Sound::Meow),
+        },
     }
 }
 
@@ -140,6 +165,7 @@ pub fn random_form(pet: PetKind, roll: f32) -> Option<FormKind> {
         PetKind::GumBot => &[FormKind::GumGlitch],
         PetKind::Mimic => &[FormKind::MimicDisguise],
         PetKind::LastTick => &[FormKind::CatLiquid],
+        PetKind::MintDango => &[FormKind::MintPuddle],
     };
     if forms.is_empty() {
         None
@@ -153,6 +179,7 @@ pub fn random_act(pet: PetKind, roll: f32) -> Option<ActKind> {
         PetKind::GumBot => &[ActKind::GumDance],
         PetKind::Mimic => &[ActKind::MimicBite, ActKind::MimicTongue],
         PetKind::LastTick => &[ActKind::CatBeg, ActKind::CatGroom, ActKind::CatStretch],
+        PetKind::MintDango => &[ActKind::MintWiggle, ActKind::MintRoll],
     };
     if acts.is_empty() {
         None
@@ -168,7 +195,12 @@ mod tests {
 
     #[test]
     fn act_clips_fit_the_pet_sheets() {
-        for pet in [PetKind::GumBot, PetKind::Mimic, PetKind::LastTick] {
+        for pet in [
+            PetKind::GumBot,
+            PetKind::Mimic,
+            PetKind::LastTick,
+            PetKind::MintDango,
+        ] {
             let sheet = load_pet(pet).unwrap();
             let acts: &[ActKind] = match pet {
                 PetKind::GumBot => &[ActKind::GumDance],
@@ -178,6 +210,7 @@ mod tests {
                     ActKind::MimicReveal,
                 ],
                 PetKind::LastTick => &[ActKind::CatBeg, ActKind::CatGroom, ActKind::CatStretch],
+                PetKind::MintDango => &[ActKind::MintWiggle, ActKind::MintRoll],
             };
             for kind in acts {
                 let spec = act_spec(*kind, true);
@@ -190,12 +223,18 @@ mod tests {
 
     #[test]
     fn form_clips_fit_the_pet_sheets() {
-        for pet in [PetKind::GumBot, PetKind::Mimic, PetKind::LastTick] {
+        for pet in [
+            PetKind::GumBot,
+            PetKind::Mimic,
+            PetKind::LastTick,
+            PetKind::MintDango,
+        ] {
             let sheet = load_pet(pet).unwrap();
             let forms: &[FormKind] = match pet {
                 PetKind::GumBot => &[FormKind::GumGlitch],
                 PetKind::Mimic => &[FormKind::MimicDisguise],
                 PetKind::LastTick => &[FormKind::CatLiquid],
+                PetKind::MintDango => &[FormKind::MintPuddle],
             };
             for kind in forms {
                 let spec = form_spec(*kind);
