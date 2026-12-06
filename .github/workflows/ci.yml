@@ -42,7 +42,9 @@ jobs:
 
       - name: Install Inno Setup
         shell: pwsh
-        run: choco install innosetup --no-progress -y
+        run: |
+          $dir = & ./tools/install_inno_setup.ps1
+          "INNO_SETUP=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Build installer
         shell: pwsh
