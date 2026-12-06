@@ -35,7 +35,7 @@ impl Default for Config {
             sound: true,
             volume: 1,
             always_on_top: true,
-            hide_on_fullscreen: true,
+            hide_on_fullscreen: false,
             mischief: true,
             perch: true,
             env_aware: true,
@@ -226,7 +226,7 @@ mod tests {
         assert!(parsed.sound);
         assert_eq!(parsed.volume, 1);
         assert!(parsed.always_on_top);
-        assert!(parsed.hide_on_fullscreen);
+        assert!(!parsed.hide_on_fullscreen);
         assert!(parsed.mischief);
         assert!(parsed.perch);
         assert!(parsed.env_aware);

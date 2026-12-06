@@ -13,6 +13,9 @@
 
 - Fresh installs now default to Mint Dango. Existing configuration files keep
   their currently selected pet.
+- Fresh installs keep the window always-on-top and no longer hide it while a
+  fullscreen app is in the foreground; the old behaviour is still available
+  from the window submenu.
 - The tray/context pet submenu lists all four pets.
 - Version bumped to 0.1.7.
 

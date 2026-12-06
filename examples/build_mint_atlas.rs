@@ -19,7 +19,7 @@ fn trim(tile: RgbaImage) -> Option<RgbaImage> {
     let mut max_y = 0;
     for y in 0..h {
         for x in 0..w {
-            if tile.get_pixel(x, y)[3] > 128 {
+            if tile.get_pixel(x, y)[3] > 32 {
                 min_x = min_x.min(x);
                 min_y = min_y.min(y);
                 max_x = max_x.max(x);
@@ -44,7 +44,7 @@ fn place(tile: RgbaImage) -> RgbaImage {
     for ty in 0..h {
         for tx in 0..w {
             let p = *tile.get_pixel(tx, ty);
-            if p[3] < 128 {
+            if p[3] < 32 {
                 continue;
             }
             let dx = x + tx as i64;
@@ -90,14 +90,14 @@ fn main() {
         RowSpec {
             source: 0,
             top: 545,
-            width: 120,
+            width: 138,
             height: 120,
-            centers: &[164, 296, 442, 574],
+            centers: &[169, 303, 442, 574],
         },
         RowSpec {
             source: 0,
             top: 415,
-            width: 96,
+            width: 104,
             height: 130,
             centers: &[157, 270, 386, 496, 593],
         },
@@ -111,28 +111,28 @@ fn main() {
         RowSpec {
             source: 0,
             top: 785,
-            width: 104,
+            width: 112,
             height: 120,
             centers: &[151, 270],
         },
         RowSpec {
             source: 0,
             top: 665,
-            width: 104,
+            width: 110,
             height: 130,
             centers: &[158, 274, 386, 494, 593],
         },
         RowSpec {
             source: 1,
-            top: 220,
-            width: 84,
-            height: 135,
+            top: 232,
+            width: 90,
+            height: 115,
             centers: &[645, 740, 835, 930],
         },
         RowSpec {
             source: 0,
             top: 480,
-            width: 84,
+            width: 88,
             height: 115,
             centers: &[947, 1048, 1137, 1232, 1334, 1435],
         },
@@ -146,7 +146,7 @@ fn main() {
         RowSpec {
             source: 0,
             top: 30,
-            width: 84,
+            width: 100,
             height: 130,
             centers: &[947, 1053, 1157, 1262, 1367, 1470],
         },
