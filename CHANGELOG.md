@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.1.6] - 2026-12-06
+
+### Removed
+
+- Removed the entire progression layer: per-pet affection, moods, interaction
+  statistics, achievements, achievement bubbles and their configuration/UI.
+  Interactions are now purely immediate reactions.
+
+### Added
+
+- Random idle acts and forms using the existing sprite sheets: Gum Bot dance and
+  glitch form, Mimic disguise/reveal and bite/tongue, Last Tick begging, grooming,
+  stretching and liquid-cat form.
+- Mischief mode (default on): the pet can tug or sit on the cursor when the user
+  has been idle, cancelling immediately on real input.
+- Environment awareness (default on): CPU load, low battery and long active
+  streaks trigger rate-limited remarks.
+- Full window interaction (default on): the pet can leap onto the foreground
+  window's top edge, walk along it, follow window movement and fall when the
+  window becomes invalid.
+- Seven-group tray/context menus with a new `行为` submenu covering mischief,
+  window perching and environment awareness.
+
+### Fixed
+
+- Last Tick's hiss clip requested three frames from a two-frame row, showing one
+  fully transparent frame.
+- Corrected the stale Mimic cell-size comment.
+
+### Changed
+
+- Version bumped to 0.1.6.
+
 ## [0.1.5] - 2026-12-06
 
 ### Added

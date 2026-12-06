@@ -1,6 +1,6 @@
 [package]
 name = "desk-pet"
-version = "0.1.5"
+version = "0.1.6"
 edition = "2024"
 rust-version = "1.92"
 description = "DeskPet - a quirky animated desktop pet for Windows"
@@ -38,6 +38,7 @@ windows = { version = "0.101.0", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Security",
+    "Win32_System_Power",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_UI_HiDpi",

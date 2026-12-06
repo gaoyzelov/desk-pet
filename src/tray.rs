@@ -15,10 +15,12 @@ pub struct TrayState {
     pub quiet: bool,
     pub always_on_top: bool,
     pub hide_on_fullscreen: bool,
+    pub mischief: bool,
+    pub perch: bool,
+    pub env_aware: bool,
     pub autostart: bool,
     pub pet: PetKind,
     pub status: &'static str,
-    pub mood: &'static str,
     pub playing: bool,
 }
 
@@ -33,303 +35,105 @@ pub enum TrayAction {
     ToggleQuiet,
     ToggleAlwaysOnTop,
     ToggleFullscreenHide,
+    ToggleMischief,
+    TogglePerch,
+    ToggleEnvAware,
     ToggleAutostart,
     OpenConfigDir,
     About,
     Quit,
 }
 
-struct TrayIds {
-    visible_tray: MenuId,
-    play_tray: MenuId,
-    size_small_tray: MenuId,
-    size_medium_tray: MenuId,
-    size_large_tray: MenuId,
-    pet_gum_tray: MenuId,
-    pet_mimic_tray: MenuId,
-    pet_last_tick_tray: MenuId,
-    sound_tray: MenuId,
-    volume_low_tray: MenuId,
-    volume_medium_tray: MenuId,
-    volume_high_tray: MenuId,
-    quiet_tray: MenuId,
-    top_tray: MenuId,
-    fullscreen_tray: MenuId,
-    autostart_tray: MenuId,
-    open_config_tray: MenuId,
-    about_tray: MenuId,
-    quit_tray: MenuId,
-    visible_ctx: MenuId,
-    play_ctx: MenuId,
-    size_small_ctx: MenuId,
-    size_medium_ctx: MenuId,
-    size_large_ctx: MenuId,
-    pet_gum_ctx: MenuId,
-    pet_mimic_ctx: MenuId,
-    pet_last_tick_ctx: MenuId,
-    sound_ctx: MenuId,
-    volume_low_ctx: MenuId,
-    volume_medium_ctx: MenuId,
-    volume_high_ctx: MenuId,
-    quiet_ctx: MenuId,
-    top_ctx: MenuId,
-    fullscreen_ctx: MenuId,
-    autostart_ctx: MenuId,
-    open_config_ctx: MenuId,
-    about_ctx: MenuId,
-    quit_ctx: MenuId,
+enum VisibleMenuItem {
+    Check(CheckMenuItem),
+    Text(MenuItem),
+}
+
+impl VisibleMenuItem {
+    fn apply(&self, visible: bool) {
+        match self {
+            Self::Check(item) => item.set_checked(visible),
+            Self::Text(item) => item.set_text(if visible {
+                "隐藏宠物"
+            } else {
+                "显示宠物"
+            }),
+        }
+    }
+}
+
+struct MenuParts {
+    visible: VisibleMenuItem,
+    play: CheckMenuItem,
+    size_small: CheckMenuItem,
+    size_medium: CheckMenuItem,
+    size_large: CheckMenuItem,
+    pet_gum: CheckMenuItem,
+    pet_mimic: CheckMenuItem,
+    pet_last_tick: CheckMenuItem,
+    sound: CheckMenuItem,
+    volume_low: CheckMenuItem,
+    volume_medium: CheckMenuItem,
+    volume_high: CheckMenuItem,
+    quiet: CheckMenuItem,
+    top: CheckMenuItem,
+    fullscreen: CheckMenuItem,
+    mischief: CheckMenuItem,
+    perch: CheckMenuItem,
+    env: CheckMenuItem,
+    autostart: CheckMenuItem,
+    actions: Vec<(MenuId, TrayAction)>,
+}
+
+impl MenuParts {
+    fn apply_state(&self, state: TrayState) {
+        self.visible.apply(state.visible);
+        self.play.set_checked(state.playing);
+        self.play.set_text(if state.playing {
+            "别逗了"
+        } else {
+            "逗它玩"
+        });
+        self.size_small.set_checked(state.scale == 3);
+        self.size_medium.set_checked(state.scale == 4);
+        self.size_large.set_checked(state.scale == 5);
+        self.pet_gum.set_checked(state.pet == PetKind::GumBot);
+        self.pet_mimic.set_checked(state.pet == PetKind::Mimic);
+        self.pet_last_tick
+            .set_checked(state.pet == PetKind::LastTick);
+        self.sound.set_checked(state.sound);
+        self.volume_low.set_checked(state.volume == 0);
+        self.volume_medium.set_checked(state.volume == 1);
+        self.volume_high.set_checked(state.volume == 2);
+        self.quiet.set_checked(state.quiet);
+        self.top.set_checked(state.always_on_top);
+        self.fullscreen.set_checked(state.hide_on_fullscreen);
+        self.mischief.set_checked(state.mischief);
+        self.perch.set_checked(state.perch);
+        self.env.set_checked(state.env_aware);
+        self.autostart.set_checked(state.autostart);
+    }
 }
 
 pub struct Tray {
     icon: TrayIcon,
-    tray_visible: CheckMenuItem,
-    tray_play: CheckMenuItem,
-    tray_size_small: CheckMenuItem,
-    tray_size_medium: CheckMenuItem,
-    tray_size_large: CheckMenuItem,
-    tray_pet_gum: CheckMenuItem,
-    tray_pet_mimic: CheckMenuItem,
-    tray_pet_last_tick: CheckMenuItem,
-    tray_sound: CheckMenuItem,
-    tray_volume_low: CheckMenuItem,
-    tray_volume_medium: CheckMenuItem,
-    tray_volume_high: CheckMenuItem,
-    tray_quiet: CheckMenuItem,
-    tray_top: CheckMenuItem,
-    tray_fullscreen: CheckMenuItem,
-    tray_autostart: CheckMenuItem,
-    ctx_visible: MenuItem,
-    ctx_play: CheckMenuItem,
-    ctx_size_small: CheckMenuItem,
-    ctx_size_medium: CheckMenuItem,
-    ctx_size_large: CheckMenuItem,
-    ctx_pet_gum: CheckMenuItem,
-    ctx_pet_mimic: CheckMenuItem,
-    ctx_pet_last_tick: CheckMenuItem,
-    ctx_sound: CheckMenuItem,
-    ctx_volume_low: CheckMenuItem,
-    ctx_volume_medium: CheckMenuItem,
-    ctx_volume_high: CheckMenuItem,
-    ctx_quiet: CheckMenuItem,
-    ctx_top: CheckMenuItem,
-    ctx_fullscreen: CheckMenuItem,
-    ctx_autostart: CheckMenuItem,
+    tray_menu: MenuParts,
+    context_menu: MenuParts,
     context: Menu,
-    ids: TrayIds,
+    actions: Vec<(MenuId, TrayAction)>,
 }
 
 impl Tray {
     pub fn new(icon: Icon, state: TrayState) -> Result<Self> {
-        let tray_menu = Menu::new();
-        let tray_visible = CheckMenuItem::new("显示宠物", true, state.visible, None);
-        let tray_play = CheckMenuItem::new("逗它玩", true, state.playing, None);
-        let tray_size = Submenu::new("尺寸", true);
-        let tray_size_small = CheckMenuItem::new("小 3x", true, state.scale == 3, None);
-        let tray_size_medium = CheckMenuItem::new("中 4x", true, state.scale == 4, None);
-        let tray_size_large = CheckMenuItem::new("大 5x", true, state.scale == 5, None);
-        tray_size
-            .append(&tray_size_small)
-            .context("tray size small item")?;
-        tray_size
-            .append(&tray_size_medium)
-            .context("tray size medium item")?;
-        tray_size
-            .append(&tray_size_large)
-            .context("tray size large item")?;
-        let tray_pet = Submenu::new("角色", true);
-        let tray_pet_gum = CheckMenuItem::new("小电视", true, state.pet == PetKind::GumBot, None);
-        let tray_pet_mimic = CheckMenuItem::new("宝箱怪", true, state.pet == PetKind::Mimic, None);
-        let tray_pet_last_tick =
-            CheckMenuItem::new("黑猫", true, state.pet == PetKind::LastTick, None);
-        tray_pet
-            .append(&tray_pet_gum)
-            .context("tray pet gum item")?;
-        tray_pet
-            .append(&tray_pet_mimic)
-            .context("tray pet mimic item")?;
-        tray_pet
-            .append(&tray_pet_last_tick)
-            .context("tray pet last tick item")?;
-        let tray_sound = CheckMenuItem::new("音效", true, state.sound, None);
-        let tray_volume = Submenu::new("音量", true);
-        let tray_volume_low = CheckMenuItem::new("低", true, state.volume == 0, None);
-        let tray_volume_medium = CheckMenuItem::new("中", true, state.volume == 1, None);
-        let tray_volume_high = CheckMenuItem::new("高", true, state.volume == 2, None);
-        tray_volume
-            .append(&tray_volume_low)
-            .context("tray volume low item")?;
-        tray_volume
-            .append(&tray_volume_medium)
-            .context("tray volume medium item")?;
-        tray_volume
-            .append(&tray_volume_high)
-            .context("tray volume high item")?;
-        let tray_quiet = CheckMenuItem::new("闭嘴模式", true, state.quiet, None);
-        let tray_top = CheckMenuItem::new("窗口置顶", true, state.always_on_top, None);
-        let tray_fullscreen =
-            CheckMenuItem::new("全屏时隐藏", true, state.hide_on_fullscreen, None);
-        let tray_autostart = CheckMenuItem::new("开机自启", true, state.autostart, None);
-        let tray_open_config = MenuItem::new("打开配置目录", true, None);
-        let about_tray = MenuItem::new("关于", true, None);
-        let quit_tray = MenuItem::new("退出", true, None);
-        let separator = PredefinedMenuItem::separator();
-        let separator2 = PredefinedMenuItem::separator();
-        tray_menu
-            .append(&tray_visible)
-            .context("tray visible item")?;
-        tray_menu.append(&tray_play).context("tray play item")?;
-        tray_menu.append(&tray_size).context("tray size item")?;
-        tray_menu.append(&tray_pet).context("tray pet item")?;
-        tray_menu.append(&tray_sound).context("tray sound item")?;
-        tray_menu.append(&tray_volume).context("tray volume item")?;
-        tray_menu.append(&tray_quiet).context("tray quiet item")?;
-        tray_menu.append(&tray_top).context("tray top item")?;
-        tray_menu
-            .append(&tray_fullscreen)
-            .context("tray fullscreen item")?;
-        tray_menu
-            .append(&tray_autostart)
-            .context("tray autostart item")?;
-        tray_menu.append(&separator).context("tray separator")?;
-        tray_menu
-            .append(&tray_open_config)
-            .context("tray open config item")?;
-        tray_menu.append(&about_tray).context("tray about item")?;
-        tray_menu.append(&separator2).context("tray separator 2")?;
-        tray_menu.append(&quit_tray).context("tray quit item")?;
-
-        let context = Menu::new();
-        let ctx_visible = MenuItem::new(
-            if state.visible {
-                "隐藏宠物"
-            } else {
-                "显示宠物"
-            },
-            true,
-            None,
-        );
-        let ctx_play = CheckMenuItem::new("逗它玩", true, state.playing, None);
-        let ctx_size = Submenu::new("尺寸", true);
-        let ctx_size_small = CheckMenuItem::new("小 3x", true, state.scale == 3, None);
-        let ctx_size_medium = CheckMenuItem::new("中 4x", true, state.scale == 4, None);
-        let ctx_size_large = CheckMenuItem::new("大 5x", true, state.scale == 5, None);
-        ctx_size
-            .append(&ctx_size_small)
-            .context("ctx size small item")?;
-        ctx_size
-            .append(&ctx_size_medium)
-            .context("ctx size medium item")?;
-        ctx_size
-            .append(&ctx_size_large)
-            .context("ctx size large item")?;
-        let ctx_pet = Submenu::new("角色", true);
-        let ctx_pet_gum = CheckMenuItem::new("小电视", true, state.pet == PetKind::GumBot, None);
-        let ctx_pet_mimic = CheckMenuItem::new("宝箱怪", true, state.pet == PetKind::Mimic, None);
-        let ctx_pet_last_tick =
-            CheckMenuItem::new("黑猫", true, state.pet == PetKind::LastTick, None);
-        ctx_pet.append(&ctx_pet_gum).context("ctx pet gum item")?;
-        ctx_pet
-            .append(&ctx_pet_mimic)
-            .context("ctx pet mimic item")?;
-        ctx_pet
-            .append(&ctx_pet_last_tick)
-            .context("ctx pet last tick item")?;
-        let ctx_sound = CheckMenuItem::new("音效", true, state.sound, None);
-        let ctx_volume = Submenu::new("音量", true);
-        let ctx_volume_low = CheckMenuItem::new("低", true, state.volume == 0, None);
-        let ctx_volume_medium = CheckMenuItem::new("中", true, state.volume == 1, None);
-        let ctx_volume_high = CheckMenuItem::new("高", true, state.volume == 2, None);
-        ctx_volume
-            .append(&ctx_volume_low)
-            .context("ctx volume low item")?;
-        ctx_volume
-            .append(&ctx_volume_medium)
-            .context("ctx volume medium item")?;
-        ctx_volume
-            .append(&ctx_volume_high)
-            .context("ctx volume high item")?;
-        let ctx_quiet = CheckMenuItem::new("闭嘴模式", true, state.quiet, None);
-        let ctx_top = CheckMenuItem::new("窗口置顶", true, state.always_on_top, None);
-        let ctx_fullscreen = CheckMenuItem::new("全屏时隐藏", true, state.hide_on_fullscreen, None);
-        let ctx_autostart = CheckMenuItem::new("开机自启", true, state.autostart, None);
-        let ctx_open_config = MenuItem::new("打开配置目录", true, None);
-        let about_ctx = MenuItem::new("关于", true, None);
-        let quit_ctx = MenuItem::new("退出", true, None);
-        let ctx_separator = PredefinedMenuItem::separator();
-        let ctx_separator2 = PredefinedMenuItem::separator();
-        context
-            .append(&ctx_visible)
-            .context("context visible item")?;
-        context.append(&ctx_play).context("context play item")?;
-        context.append(&ctx_size).context("context size item")?;
-        context.append(&ctx_pet).context("context pet item")?;
-        context.append(&ctx_sound).context("context sound item")?;
-        context.append(&ctx_volume).context("context volume item")?;
-        context.append(&ctx_quiet).context("context quiet item")?;
-        context.append(&ctx_top).context("context top item")?;
-        context
-            .append(&ctx_fullscreen)
-            .context("context fullscreen item")?;
-        context
-            .append(&ctx_autostart)
-            .context("context autostart item")?;
-        context
-            .append(&ctx_separator)
-            .context("context separator")?;
-        context
-            .append(&ctx_open_config)
-            .context("context open config item")?;
-        context.append(&about_ctx).context("context about item")?;
-        context
-            .append(&ctx_separator2)
-            .context("context separator 2")?;
-        context.append(&quit_ctx).context("context quit item")?;
-
-        let ids = TrayIds {
-            visible_tray: tray_visible.id().clone(),
-            play_tray: tray_play.id().clone(),
-            size_small_tray: tray_size_small.id().clone(),
-            size_medium_tray: tray_size_medium.id().clone(),
-            size_large_tray: tray_size_large.id().clone(),
-            pet_gum_tray: tray_pet_gum.id().clone(),
-            pet_mimic_tray: tray_pet_mimic.id().clone(),
-            pet_last_tick_tray: tray_pet_last_tick.id().clone(),
-            sound_tray: tray_sound.id().clone(),
-            volume_low_tray: tray_volume_low.id().clone(),
-            volume_medium_tray: tray_volume_medium.id().clone(),
-            volume_high_tray: tray_volume_high.id().clone(),
-            quiet_tray: tray_quiet.id().clone(),
-            top_tray: tray_top.id().clone(),
-            fullscreen_tray: tray_fullscreen.id().clone(),
-            autostart_tray: tray_autostart.id().clone(),
-            open_config_tray: tray_open_config.id().clone(),
-            about_tray: about_tray.id().clone(),
-            quit_tray: quit_tray.id().clone(),
-            visible_ctx: ctx_visible.id().clone(),
-            play_ctx: ctx_play.id().clone(),
-            size_small_ctx: ctx_size_small.id().clone(),
-            size_medium_ctx: ctx_size_medium.id().clone(),
-            size_large_ctx: ctx_size_large.id().clone(),
-            pet_gum_ctx: ctx_pet_gum.id().clone(),
-            pet_mimic_ctx: ctx_pet_mimic.id().clone(),
-            pet_last_tick_ctx: ctx_pet_last_tick.id().clone(),
-            sound_ctx: ctx_sound.id().clone(),
-            volume_low_ctx: ctx_volume_low.id().clone(),
-            volume_medium_ctx: ctx_volume_medium.id().clone(),
-            volume_high_ctx: ctx_volume_high.id().clone(),
-            quiet_ctx: ctx_quiet.id().clone(),
-            top_ctx: ctx_top.id().clone(),
-            fullscreen_ctx: ctx_fullscreen.id().clone(),
-            autostart_ctx: ctx_autostart.id().clone(),
-            open_config_ctx: ctx_open_config.id().clone(),
-            about_ctx: about_ctx.id().clone(),
-            quit_ctx: quit_ctx.id().clone(),
-        };
+        let (tray, tray_menu) = build_menu(state, true)?;
+        let (context, context_menu) = build_menu(state, false)?;
+        let mut actions = tray_menu.actions.clone();
+        actions.extend(context_menu.actions.iter().cloned());
 
         let icon = TrayIconBuilder::new()
-            .with_menu(Box::new(tray_menu))
+            .with_menu(Box::new(tray))
             .with_icon(icon)
-            .with_tooltip(tooltip_text(state.pet, state.status, state.mood))
+            .with_tooltip(tooltip_text(state.pet, state.status))
             .with_menu_on_left_click(true)
             .with_menu_on_right_click(true)
             .build()
@@ -337,141 +141,28 @@ impl Tray {
 
         Ok(Self {
             icon,
-            tray_visible,
-            tray_play,
-            tray_size_small,
-            tray_size_medium,
-            tray_size_large,
-            tray_pet_gum,
-            tray_pet_mimic,
-            tray_pet_last_tick,
-            tray_sound,
-            tray_volume_low,
-            tray_volume_medium,
-            tray_volume_high,
-            tray_quiet,
-            tray_top,
-            tray_fullscreen,
-            tray_autostart,
-            ctx_visible,
-            ctx_play,
-            ctx_size_small,
-            ctx_size_medium,
-            ctx_size_large,
-            ctx_pet_gum,
-            ctx_pet_mimic,
-            ctx_pet_last_tick,
-            ctx_sound,
-            ctx_volume_low,
-            ctx_volume_medium,
-            ctx_volume_high,
-            ctx_quiet,
-            ctx_top,
-            ctx_fullscreen,
-            ctx_autostart,
+            tray_menu,
+            context_menu,
             context,
-            ids,
+            actions,
         })
     }
 
     pub fn action_for(&self, id: &MenuId) -> Option<TrayAction> {
-        if id == &self.ids.visible_tray || id == &self.ids.visible_ctx {
-            Some(TrayAction::ToggleVisible)
-        } else if id == &self.ids.play_tray || id == &self.ids.play_ctx {
-            Some(TrayAction::Play)
-        } else if id == &self.ids.size_small_tray || id == &self.ids.size_small_ctx {
-            Some(TrayAction::SetSize(3))
-        } else if id == &self.ids.size_medium_tray || id == &self.ids.size_medium_ctx {
-            Some(TrayAction::SetSize(4))
-        } else if id == &self.ids.size_large_tray || id == &self.ids.size_large_ctx {
-            Some(TrayAction::SetSize(5))
-        } else if id == &self.ids.pet_gum_tray || id == &self.ids.pet_gum_ctx {
-            Some(TrayAction::SelectPet(PetKind::GumBot))
-        } else if id == &self.ids.pet_mimic_tray || id == &self.ids.pet_mimic_ctx {
-            Some(TrayAction::SelectPet(PetKind::Mimic))
-        } else if id == &self.ids.pet_last_tick_tray || id == &self.ids.pet_last_tick_ctx {
-            Some(TrayAction::SelectPet(PetKind::LastTick))
-        } else if id == &self.ids.sound_tray || id == &self.ids.sound_ctx {
-            Some(TrayAction::ToggleSound)
-        } else if id == &self.ids.volume_low_tray || id == &self.ids.volume_low_ctx {
-            Some(TrayAction::SetVolume(0))
-        } else if id == &self.ids.volume_medium_tray || id == &self.ids.volume_medium_ctx {
-            Some(TrayAction::SetVolume(1))
-        } else if id == &self.ids.volume_high_tray || id == &self.ids.volume_high_ctx {
-            Some(TrayAction::SetVolume(2))
-        } else if id == &self.ids.quiet_tray || id == &self.ids.quiet_ctx {
-            Some(TrayAction::ToggleQuiet)
-        } else if id == &self.ids.top_tray || id == &self.ids.top_ctx {
-            Some(TrayAction::ToggleAlwaysOnTop)
-        } else if id == &self.ids.fullscreen_tray || id == &self.ids.fullscreen_ctx {
-            Some(TrayAction::ToggleFullscreenHide)
-        } else if id == &self.ids.autostart_tray || id == &self.ids.autostart_ctx {
-            Some(TrayAction::ToggleAutostart)
-        } else if id == &self.ids.open_config_tray || id == &self.ids.open_config_ctx {
-            Some(TrayAction::OpenConfigDir)
-        } else if id == &self.ids.about_tray || id == &self.ids.about_ctx {
-            Some(TrayAction::About)
-        } else if id == &self.ids.quit_tray || id == &self.ids.quit_ctx {
-            Some(TrayAction::Quit)
-        } else {
-            None
-        }
+        self.actions
+            .iter()
+            .find(|(menu_id, _)| menu_id == id)
+            .map(|(_, action)| *action)
     }
 
     pub fn set_state(&self, state: TrayState) {
-        self.tray_visible.set_checked(state.visible);
-        self.tray_play.set_checked(state.playing);
-        self.ctx_play.set_checked(state.playing);
-        self.tray_play.set_text(if state.playing {
-            "别逗了"
-        } else {
-            "逗它玩"
-        });
-        self.ctx_play.set_text(if state.playing {
-            "别逗了"
-        } else {
-            "逗它玩"
-        });
-        self.ctx_visible.set_text(if state.visible {
-            "隐藏宠物"
-        } else {
-            "显示宠物"
-        });
-        self.tray_size_small.set_checked(state.scale == 3);
-        self.tray_size_medium.set_checked(state.scale == 4);
-        self.tray_size_large.set_checked(state.scale == 5);
-        self.ctx_size_small.set_checked(state.scale == 3);
-        self.ctx_size_medium.set_checked(state.scale == 4);
-        self.ctx_size_large.set_checked(state.scale == 5);
-        self.tray_pet_gum.set_checked(state.pet == PetKind::GumBot);
-        self.tray_pet_mimic.set_checked(state.pet == PetKind::Mimic);
-        self.tray_pet_last_tick
-            .set_checked(state.pet == PetKind::LastTick);
-        self.ctx_pet_gum.set_checked(state.pet == PetKind::GumBot);
-        self.ctx_pet_mimic.set_checked(state.pet == PetKind::Mimic);
-        self.ctx_pet_last_tick
-            .set_checked(state.pet == PetKind::LastTick);
-        self.tray_sound.set_checked(state.sound);
-        self.ctx_sound.set_checked(state.sound);
-        self.tray_volume_low.set_checked(state.volume == 0);
-        self.tray_volume_medium.set_checked(state.volume == 1);
-        self.tray_volume_high.set_checked(state.volume == 2);
-        self.ctx_volume_low.set_checked(state.volume == 0);
-        self.ctx_volume_medium.set_checked(state.volume == 1);
-        self.ctx_volume_high.set_checked(state.volume == 2);
-        self.tray_quiet.set_checked(state.quiet);
-        self.ctx_quiet.set_checked(state.quiet);
-        self.tray_top.set_checked(state.always_on_top);
-        self.ctx_top.set_checked(state.always_on_top);
-        self.tray_fullscreen.set_checked(state.hide_on_fullscreen);
-        self.ctx_fullscreen.set_checked(state.hide_on_fullscreen);
-        self.tray_autostart.set_checked(state.autostart);
-        self.ctx_autostart.set_checked(state.autostart);
-        self.set_status(state.pet, state.status, state.mood);
+        self.tray_menu.apply_state(state);
+        self.context_menu.apply_state(state);
+        self.set_status(state.pet, state.status);
     }
 
-    pub fn set_status(&self, pet: PetKind, status: &str, mood: &str) {
-        if let Err(err) = self.icon.set_tooltip(Some(tooltip_text(pet, status, mood))) {
+    pub fn set_status(&self, pet: PetKind, status: &str) {
+        if let Err(err) = self.icon.set_tooltip(Some(tooltip_text(pet, status))) {
             crate::logging::warn(&format!("failed to update tray tooltip: {err}"));
         }
     }
@@ -489,8 +180,164 @@ impl Tray {
     }
 }
 
-fn tooltip_text(pet: PetKind, status: &str, mood: &str) -> String {
-    format!("DeskPet · {} · {status} · 心情：{mood}", pet.label())
+fn build_menu(state: TrayState, tray: bool) -> Result<(Menu, MenuParts)> {
+    let mut actions = Vec::new();
+    let visible = if tray {
+        let item = CheckMenuItem::new("显示宠物", true, state.visible, None);
+        actions.push((item.id().clone(), TrayAction::ToggleVisible));
+        VisibleMenuItem::Check(item)
+    } else {
+        let item = MenuItem::new(
+            if state.visible {
+                "隐藏宠物"
+            } else {
+                "显示宠物"
+            },
+            true,
+            None,
+        );
+        actions.push((item.id().clone(), TrayAction::ToggleVisible));
+        VisibleMenuItem::Text(item)
+    };
+
+    let play = CheckMenuItem::new("逗它玩", true, state.playing, None);
+    actions.push((play.id().clone(), TrayAction::Play));
+
+    let size_small = CheckMenuItem::new("小 3x", true, state.scale == 3, None);
+    actions.push((size_small.id().clone(), TrayAction::SetSize(3)));
+    let size_medium = CheckMenuItem::new("中 4x", true, state.scale == 4, None);
+    actions.push((size_medium.id().clone(), TrayAction::SetSize(4)));
+    let size_large = CheckMenuItem::new("大 5x", true, state.scale == 5, None);
+    actions.push((size_large.id().clone(), TrayAction::SetSize(5)));
+    let size = Submenu::new("尺寸", true);
+    size.append(&size_small).context("menu size small item")?;
+    size.append(&size_medium).context("menu size medium item")?;
+    size.append(&size_large).context("menu size large item")?;
+
+    let pet_gum = CheckMenuItem::new("小电视", true, state.pet == PetKind::GumBot, None);
+    actions.push((pet_gum.id().clone(), TrayAction::SelectPet(PetKind::GumBot)));
+    let pet_mimic = CheckMenuItem::new("宝箱怪", true, state.pet == PetKind::Mimic, None);
+    actions.push((
+        pet_mimic.id().clone(),
+        TrayAction::SelectPet(PetKind::Mimic),
+    ));
+    let pet_last_tick = CheckMenuItem::new("黑猫", true, state.pet == PetKind::LastTick, None);
+    actions.push((
+        pet_last_tick.id().clone(),
+        TrayAction::SelectPet(PetKind::LastTick),
+    ));
+    let pet = Submenu::new("角色", true);
+    pet.append(&pet_gum).context("menu pet gum item")?;
+    pet.append(&pet_mimic).context("menu pet mimic item")?;
+    pet.append(&pet_last_tick)
+        .context("menu pet last tick item")?;
+
+    let sound = CheckMenuItem::new("音效", true, state.sound, None);
+    actions.push((sound.id().clone(), TrayAction::ToggleSound));
+    let volume_low = CheckMenuItem::new("低", true, state.volume == 0, None);
+    actions.push((volume_low.id().clone(), TrayAction::SetVolume(0)));
+    let volume_medium = CheckMenuItem::new("中", true, state.volume == 1, None);
+    actions.push((volume_medium.id().clone(), TrayAction::SetVolume(1)));
+    let volume_high = CheckMenuItem::new("高", true, state.volume == 2, None);
+    actions.push((volume_high.id().clone(), TrayAction::SetVolume(2)));
+    let volume = Submenu::new("音量", true);
+    volume.append(&volume_low).context("menu volume low item")?;
+    volume
+        .append(&volume_medium)
+        .context("menu volume medium item")?;
+    volume
+        .append(&volume_high)
+        .context("menu volume high item")?;
+
+    let quiet = CheckMenuItem::new("闭嘴模式", true, state.quiet, None);
+    actions.push((quiet.id().clone(), TrayAction::ToggleQuiet));
+    let top = CheckMenuItem::new("窗口置顶", true, state.always_on_top, None);
+    actions.push((top.id().clone(), TrayAction::ToggleAlwaysOnTop));
+    let fullscreen = CheckMenuItem::new("全屏时隐藏", true, state.hide_on_fullscreen, None);
+    actions.push((fullscreen.id().clone(), TrayAction::ToggleFullscreenHide));
+    let mischief = CheckMenuItem::new("允许捣蛋", true, state.mischief, None);
+    actions.push((mischief.id().clone(), TrayAction::ToggleMischief));
+    let perch = CheckMenuItem::new("允许爬窗口", true, state.perch, None);
+    actions.push((perch.id().clone(), TrayAction::TogglePerch));
+    let env = CheckMenuItem::new("环境感知", true, state.env_aware, None);
+    actions.push((env.id().clone(), TrayAction::ToggleEnvAware));
+    let autostart = CheckMenuItem::new("开机自启", true, state.autostart, None);
+    actions.push((autostart.id().clone(), TrayAction::ToggleAutostart));
+
+    let open_config = MenuItem::new("打开配置目录", true, None);
+    actions.push((open_config.id().clone(), TrayAction::OpenConfigDir));
+    let about = MenuItem::new("关于", true, None);
+    actions.push((about.id().clone(), TrayAction::About));
+    let quit = MenuItem::new("退出", true, None);
+    actions.push((quit.id().clone(), TrayAction::Quit));
+
+    let pet_group = Submenu::new("宠物", true);
+    pet_group.append(&pet).context("menu pet role item")?;
+    pet_group.append(&size).context("menu pet size item")?;
+    let behavior = Submenu::new("行为", true);
+    behavior.append(&mischief).context("menu mischief item")?;
+    behavior.append(&perch).context("menu perch item")?;
+    behavior.append(&env).context("menu env item")?;
+    let sound_group = Submenu::new("声音", true);
+    sound_group.append(&sound).context("menu sound item")?;
+    sound_group.append(&volume).context("menu volume item")?;
+    sound_group.append(&quiet).context("menu quiet item")?;
+    let window_group = Submenu::new("窗口", true);
+    window_group.append(&top).context("menu top item")?;
+    window_group
+        .append(&fullscreen)
+        .context("menu fullscreen item")?;
+    let more = Submenu::new("更多", true);
+    more.append(&autostart).context("menu autostart item")?;
+    more.append(&open_config).context("menu open config item")?;
+    more.append(&about).context("menu about item")?;
+
+    let menu = Menu::new();
+    match &visible {
+        VisibleMenuItem::Check(item) => menu.append(item).context("menu visible item")?,
+        VisibleMenuItem::Text(item) => menu.append(item).context("menu visible item")?,
+    }
+    menu.append(&play).context("menu play item")?;
+    let separator = PredefinedMenuItem::separator();
+    menu.append(&separator).context("menu separator")?;
+    menu.append(&pet_group).context("menu pet group")?;
+    menu.append(&behavior).context("menu behavior group")?;
+    menu.append(&sound_group).context("menu sound group")?;
+    menu.append(&window_group).context("menu window group")?;
+    menu.append(&more).context("menu more group")?;
+    let separator2 = PredefinedMenuItem::separator();
+    menu.append(&separator2).context("menu separator 2")?;
+    menu.append(&quit).context("menu quit item")?;
+
+    Ok((
+        menu,
+        MenuParts {
+            visible,
+            play,
+            size_small,
+            size_medium,
+            size_large,
+            pet_gum,
+            pet_mimic,
+            pet_last_tick,
+            sound,
+            volume_low,
+            volume_medium,
+            volume_high,
+            quiet,
+            top,
+            fullscreen,
+            mischief,
+            perch,
+            env,
+            autostart,
+            actions,
+        },
+    ))
+}
+
+fn tooltip_text(pet: PetKind, status: &str) -> String {
+    format!("DeskPet · {} · {status}", pet.label())
 }
 
 pub fn icon_from_sheet(sheet: &PetSheet, row: u32, kind: PetKind) -> Result<Icon> {

@@ -38,7 +38,13 @@ pub enum BubbleKind {
     Idle,
     Pet,
     Play,
-    Achievement,
+    Act,
+    Form,
+    Prank,
+    EnvCpu,
+    EnvBattery,
+    EnvTired,
+    Perch,
 }
 
 impl BubbleKind {
@@ -48,7 +54,9 @@ impl BubbleKind {
             Self::Poke | Self::Angry => 2.5,
             Self::Flirty | Self::Cheeky | Self::Dead | Self::Idle | Self::Pet => 3.0,
             Self::Drag | Self::Fall | Self::Play => 2.2,
-            Self::Achievement => 4.5,
+            Self::Act | Self::Perch => 3.0,
+            Self::Form | Self::EnvCpu | Self::EnvBattery | Self::EnvTired => 4.5,
+            Self::Prank => 2.5,
             Self::Sleep => 3.0,
         }
     }
@@ -349,7 +357,13 @@ fn palette(kind: BubbleKind) -> ([u8; 4], [u8; 4]) {
         BubbleKind::Idle => ([255, 250, 242, 252], [255, 160, 60, 255]),
         BubbleKind::Pet => ([255, 226, 236, 252], [230, 70, 120, 255]),
         BubbleKind::Play => ([220, 255, 230, 252], [40, 170, 110, 255]),
-        BubbleKind::Achievement => ([255, 248, 190, 252], [210, 140, 0, 255]),
+        BubbleKind::Act => ([230, 240, 255, 252], [80, 110, 230, 255]),
+        BubbleKind::Form => ([245, 225, 255, 252], [150, 60, 200, 255]),
+        BubbleKind::Prank => ([235, 255, 200, 252], [90, 170, 30, 255]),
+        BubbleKind::EnvCpu => ([255, 230, 215, 252], [230, 100, 20, 255]),
+        BubbleKind::EnvBattery => ([225, 255, 235, 252], [40, 160, 80, 255]),
+        BubbleKind::EnvTired => ([225, 230, 255, 252], [90, 90, 200, 255]),
+        BubbleKind::Perch => ([220, 245, 255, 252], [30, 130, 190, 255]),
     }
 }
 

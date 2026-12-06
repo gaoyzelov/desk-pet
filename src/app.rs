@@ -8,15 +8,18 @@ use crate::{App, AppEvent};
 use crate::audio::{Audio, Sound};
 use crate::bubble::{BubbleBank, BubbleImage, BubbleKind};
 use crate::config::{self, Config};
+use crate::effect::{SpriteEffect, apply_effect};
+use crate::environment::{EnvSignal, Environment};
 use crate::particles::{ParticleKind, Particles};
-use crate::pet::{self, Pet, PetEvent};
+use crate::pet::{self, Pet};
 use crate::platform::windows::{
     LayeredWindow, autostart, hwnd_from_window, set_always_on_top, system,
 };
 use crate::render::CpuRenderer;
 use crate::species::PetKind;
+use crate::surface::Surface;
 use crate::tray::{self, Tray, TrayAction, TrayState};
-use crate::{achievements, assets, logging, mood, single_instance};
+use crate::{PerchState, PrankKind, PrankState, assets, logging, single_instance};
 use tray_icon::menu::{MenuEvent, MenuId};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
@@ -107,6 +110,7 @@ impl Default for App {
             window_size: (0, 0),
             last_tick: Instant::now(),
             last_render: None,
+            last_effect: SpriteEffect::default(),
             last_position: None,
             last_active_bubble: None,
             config: Config::default(),
@@ -125,6 +129,21 @@ impl Default for App {
             last_tray_status: None,
             play_until: None,
             play_cooldown_until: Instant::now(),
+            prank: None,
+            prank_next_at: Instant::now()
+                + Duration::from_secs(if std::env::var_os("DESK_PET_FAST").is_some() {
+                    10
+                } else {
+                    150
+                }),
+            perch: None,
+            next_perch_at: Instant::now()
+                + Duration::from_secs(if std::env::var_os("DESK_PET_FAST").is_some() {
+                    10
+                } else {
+                    180
+                }),
+            environment: Environment::new(),
             auto_hidden: false,
             last_fullscreen_check: Instant::now(),
             pending_tick: false,
@@ -291,7 +310,6 @@ impl App {
         }
         let autostart_enabled = autostart::is_enabled();
         let audio = Audio::new();
-        let mood_label = mood::mood_for(config.affection.get(pet_kind)).label();
         let tray = tray_icon.and_then(|icon| {
             let state = TrayState {
                 visible: true,
@@ -301,10 +319,12 @@ impl App {
                 quiet: config.quiet,
                 always_on_top: config.always_on_top,
                 hide_on_fullscreen: config.hide_on_fullscreen,
+                mischief: config.mischief,
+                perch: config.perch,
+                env_aware: config.env_aware,
                 autostart: autostart_enabled,
                 pet: pet_kind,
                 status: "摸鱼中",
-                mood: mood_label,
                 playing: false,
             };
             match Tray::new(icon, state) {
@@ -383,10 +403,7 @@ impl App {
         self.particles.set_scale(ui_scale);
         self.onboarding_pending = !self.config.onboarded;
         self.bubble_hold_until = None;
-        self.last_tray_status = Some((
-            "摸鱼中",
-            mood::mood_for(self.config.affection.get(pet_kind)).label(),
-        ));
+        self.last_tray_status = Some("摸鱼中");
         self.last_save = Instant::now();
         self.maybe_check_fullscreen();
         logging::info(&format!(
@@ -397,6 +414,7 @@ impl App {
     }
 
     fn pointer_down(&mut self) {
+        self.cancel_prank(Instant::now());
         let Some((cx, cy)) = system::cursor_pos() else {
             return;
         };
@@ -484,19 +502,30 @@ impl App {
         let quiet = self.quiet;
         let now = Instant::now();
         let playing = self.play_active_at(now);
-        let mood = mood::mood_for(self.config.affection.get(self.pet_kind));
+        self.update_perch(now);
         let mut lost_release = false;
-        let (frame, row, position, bubble_request, sound_request, events) = {
+        let (frame, row, position, effect, bubble_request, sound_request) = {
             let Some(pet) = self.pet.as_mut() else {
                 return;
             };
 
             let work = system::work_area_at(pet.x.round() as i32, pet.y.round() as i32);
+            let half_width = self.window_size.0 as f32 * 0.5;
+            let surface = self
+                .perch
+                .and_then(|perch| {
+                    Surface::window_top(
+                        perch.rect.left,
+                        perch.rect.right,
+                        perch.rect.top,
+                        half_width,
+                    )
+                })
+                .unwrap_or_else(|| Surface::desktop(work, half_width));
             let cursor = system::cursor_pos().map(|(x, y)| (x as f32, y as f32));
             let system_idle = system::system_idle().as_secs_f32();
 
-            pet.set_clingy(mood.is_clingy());
-            pet.update(dt, work, cursor, system_idle, playing);
+            pet.update(dt, work, surface, cursor, system_idle, playing);
 
             // Fallback for a lost mouse-up while dragging.
             if !left_button_down() && pet.is_dragging() {
@@ -510,15 +539,16 @@ impl App {
             let frame = pet.frame();
             let row = pet.row();
             let position = window_position(pet.x, pet.y, self.window_size);
+            let effect = pet.effect();
             let requested_bubble = pet.take_bubble_request();
             let requested_sound = pet.take_sound_request();
             (
                 frame,
                 row,
                 position,
+                effect,
                 if quiet { None } else { requested_bubble },
                 requested_sound,
-                pet.take_events(),
             )
         };
         if self.play_until.is_some_and(|until| until <= now) {
@@ -527,7 +557,36 @@ impl App {
                 tray.set_state(self.tray_state());
             }
         }
-        let unlocked = self.apply_pet_events(events);
+        if self.prank.is_some() {
+            self.update_prank(now);
+        } else {
+            self.maybe_start_prank(now);
+        }
+        if self.perch.is_none() {
+            self.maybe_start_perch(now);
+        }
+
+        if !self.config.env_aware {
+            self.environment.set_enabled(false);
+        }
+        let env_ready = self.config.env_aware
+            && !self.quiet
+            && !self.prank_active()
+            && !self.onboarding_pending
+            && bubble_request.is_none()
+            && self.active_bubble.is_none()
+            && self.pet.as_ref().is_some_and(|pet| {
+                !pet.is_dragging()
+                    && !pet.is_airborne()
+                    && !pet.is_dead()
+                    && !pet.is_sleeping()
+                    && !pet.is_in_form()
+            });
+        let env_signal = if env_ready {
+            self.environment.update(now, system::system_idle())
+        } else {
+            None
+        };
         if lost_release {
             self.save_state();
             self.last_save = Instant::now();
@@ -551,30 +610,25 @@ impl App {
             self.spawn_particles_for_sound(sound);
         }
 
-        // Achievements take priority over ordinary chatter, otherwise a pat
-        // could unlock one and immediately have its bubble replaced.
-        let achievement_shown = if !quiet && !unlocked.is_empty() {
-            if self.sound_enabled
-                && let Some(audio) = self.audio.as_ref()
-            {
-                audio.play(Sound::Speak, self.volume_factor(), self.pet_kind);
-            }
-            let shown = self.show_bubble(BubbleKind::Achievement, now);
-            if shown {
-                self.bubble_hold_until = Some(now + Duration::from_secs(3));
-            }
-            shown
+        let env_shown = if let Some(signal) = env_signal {
+            logging::info(&format!("environment signal: {signal:?}"));
+            let kind = match signal {
+                EnvSignal::Cpu => BubbleKind::EnvCpu,
+                EnvSignal::Battery => BubbleKind::EnvBattery,
+                EnvSignal::Tired => BubbleKind::EnvTired,
+            };
+            self.show_bubble(kind, now)
         } else {
             false
         };
 
-        if !achievement_shown && let Some(kind) = bubble_request {
+        if !env_shown && let Some(kind) = bubble_request {
             let held = self
                 .bubble_hold_until
                 .map(|until| until > now)
                 .unwrap_or(false);
             if !held {
-                let kind = self.mood_aware_kind(self.night_aware_kind(kind), mood);
+                let kind = self.night_aware_kind(kind);
                 self.show_bubble(kind, now);
             }
         }
@@ -600,13 +654,15 @@ impl App {
         let bubble_changed = self.active_bubble != self.last_active_bubble;
         let particles_active = !self.particles.is_empty();
         let particles_changed = particles_active || self.last_particles_active;
-        let frame_changed =
-            self.last_render != Some((row, frame)) || bubble_changed || particles_changed;
+        let frame_changed = self.last_render != Some((row, frame))
+            || self.last_effect != effect
+            || bubble_changed
+            || particles_changed;
         let position_changed = self.last_position != Some(position);
 
         if frame_changed || position_changed {
             let rendered = if frame_changed {
-                self.render_pixels(frame, row, position)
+                self.render_pixels(frame, row, position, effect)
             } else if let Some(layered) = self.layered.as_mut() {
                 match layered.present(position.0, position.1) {
                     Ok(()) => true,
@@ -621,6 +677,7 @@ impl App {
 
             if rendered {
                 self.last_render = Some((row, frame));
+                self.last_effect = effect;
                 self.last_position = Some(position);
                 self.last_active_bubble = self.active_bubble;
                 self.last_particles_active = particles_active;
@@ -642,6 +699,8 @@ impl App {
         self.bubble_until = None;
         self.bubble_hold_until = None;
         self.play_until = None;
+        self.prank = None;
+        self.perch = None;
 
         if self.last_save.elapsed() >= SAVE_INTERVAL {
             self.save_state();
@@ -654,13 +713,18 @@ impl App {
         if !self.visible || self.auto_hidden {
             return HIDDEN_TICK;
         }
-        if self.play_active() {
+        if self.perch_active() {
+            return Duration::from_millis(50);
+        }
+        if self.play_active() || self.prank_active() {
             return TICK;
         }
         if let Some(pet) = self.pet.as_ref()
             && (pet.is_dragging()
                 || pet.is_walking()
                 || pet.is_playing()
+                || pet.is_acting()
+                || pet.is_in_form()
                 || pet.is_airborne()
                 || !self.particles.is_empty())
         {
@@ -672,7 +736,13 @@ impl App {
         Duration::from_millis(50)
     }
 
-    fn render_pixels(&mut self, frame: u32, row: u32, position: (i32, i32)) -> bool {
+    fn render_pixels(
+        &mut self,
+        frame: u32,
+        row: u32,
+        position: (i32, i32),
+        effect: SpriteEffect,
+    ) -> bool {
         let sprite_size = self.sprite_size;
         let sprite_offset = self.sprite_offset;
         let window_size = self.window_size;
@@ -698,9 +768,15 @@ impl App {
                 return false;
             }
         };
+        let transformed = if effect.is_identity() {
+            None
+        } else {
+            Some(apply_effect(&sprite, sprite_size.0, sprite_size.1, effect))
+        };
+        let sprite: &[u8] = transformed.as_deref().unwrap_or(&sprite);
         if let Err(err) = compose_frame(
             &mut self.canvas,
-            &sprite,
+            sprite,
             sprite_size,
             sprite_offset,
             window_size,
@@ -730,10 +806,12 @@ impl App {
             quiet: self.quiet,
             always_on_top: self.always_on_top,
             hide_on_fullscreen: self.config.hide_on_fullscreen,
+            mischief: self.config.mischief,
+            perch: self.config.perch,
+            env_aware: self.config.env_aware,
             autostart: self.autostart,
             pet: self.pet_kind,
             status: self.pet_status(),
-            mood: mood::mood_for(self.config.affection.get(self.pet_kind)).label(),
             playing: self.play_active(),
         }
     }
@@ -764,6 +842,14 @@ impl App {
             "飞行中"
         } else if self.play_active() {
             "陪玩中"
+        } else if self.prank_active() {
+            "捣蛋中"
+        } else if pet.is_acting() {
+            "整活中"
+        } else if pet.is_in_form() {
+            "变身中"
+        } else if self.perch_active() || pet.is_leaping() {
+            "爬窗中"
         } else if pet.is_sleeping() {
             "睡觉中"
         } else if pet.is_walking() {
@@ -775,13 +861,12 @@ impl App {
 
     fn refresh_tray_status(&mut self) {
         let status = self.pet_status();
-        let mood = mood::mood_for(self.config.affection.get(self.pet_kind)).label();
-        if self.last_tray_status == Some((status, mood)) {
+        if self.last_tray_status == Some(status) {
             return;
         }
-        self.last_tray_status = Some((status, mood));
+        self.last_tray_status = Some(status);
         if let Some(tray) = self.tray.as_ref() {
-            tray.set_status(self.pet_kind, status, mood);
+            tray.set_status(self.pet_kind, status);
         }
     }
 
@@ -809,6 +894,8 @@ impl App {
                     self.last_fullscreen_check = Instant::now();
                 } else {
                     self.play_until = None;
+                    self.prank = None;
+                    self.perch = None;
                     self.auto_hidden = false;
                 }
                 let show = self.visible && !self.auto_hidden;
@@ -921,6 +1008,25 @@ impl App {
                     self.maybe_check_fullscreen();
                 }
             }
+            TrayAction::ToggleMischief => {
+                self.config.mischief = !self.config.mischief;
+                if !self.config.mischief {
+                    self.cancel_prank(Instant::now());
+                }
+                self.config.save();
+            }
+            TrayAction::TogglePerch => {
+                self.config.perch = !self.config.perch;
+                if !self.config.perch && self.perch.is_some() {
+                    self.detach_perch(Instant::now());
+                }
+                self.config.save();
+            }
+            TrayAction::ToggleEnvAware => {
+                self.config.env_aware = !self.config.env_aware;
+                self.environment.set_enabled(self.config.env_aware);
+                self.config.save();
+            }
             TrayAction::ToggleAutostart => {
                 let enabled = !autostart::is_enabled();
                 match autostart::set_enabled(enabled) {
@@ -957,7 +1063,7 @@ impl App {
         if let Some(tray) = self.tray.as_ref() {
             tray.set_state(state);
         }
-        self.last_tray_status = Some((state.status, state.mood));
+        self.last_tray_status = Some(state.status);
         self.pending_tick = true;
     }
 
@@ -983,6 +1089,8 @@ impl App {
         self.bubble_until = None;
         self.bubble_hold_until = None;
         self.play_until = None;
+        self.prank = None;
+        self.perch = None;
         self.last_tick = Instant::now();
         self.last_dpi_check = Instant::now()
             .checked_sub(Duration::from_secs(2))
@@ -997,7 +1105,7 @@ impl App {
             tray.set_state(self.tray_state());
         }
         let state = self.tray_state();
-        self.last_tray_status = Some((state.status, state.mood));
+        self.last_tray_status = Some(state.status);
     }
 
     fn fullscreen_now(&self) -> bool {
@@ -1030,6 +1138,8 @@ impl App {
                 layered.hide();
             }
             self.play_until = None;
+            self.prank = None;
+            self.perch = None;
             self.particles.clear();
             self.active_bubble = None;
             self.bubble_until = None;
@@ -1053,7 +1163,7 @@ impl App {
         if let Some(tray) = self.tray.as_ref() {
             tray.set_state(state);
         }
-        self.last_tray_status = Some((state.status, state.mood));
+        self.last_tray_status = Some(state.status);
     }
 
     fn maybe_check_fullscreen(&mut self) {
@@ -1130,6 +1240,7 @@ impl App {
         if self.window.is_none() || self.layered.is_none() {
             bail!("pet window is not ready");
         }
+        self.perch = None;
         let scale = scale.clamp(1, 10);
         let ui_scale = ui_scale(scale);
         if (self.bubble_scale - ui_scale).abs() > 0.001 {
@@ -1237,7 +1348,7 @@ impl App {
                 window_position(pet.x, pet.y, window_size),
             )
         };
-        if self.render_pixels(frame, row, position) {
+        if self.render_pixels(frame, row, position, SpriteEffect::default()) {
             self.last_render = Some((row, frame));
             self.last_position = Some(position);
             self.last_active_bubble = self.active_bubble;
@@ -1260,64 +1371,6 @@ impl App {
         }
     }
 
-    fn mood_aware_kind(&self, kind: BubbleKind, mood: mood::Mood) -> BubbleKind {
-        match mood {
-            mood::Mood::Grumpy if kind == BubbleKind::Flirty && fastrand::f32() < 0.5 => {
-                BubbleKind::Cheeky
-            }
-            mood::Mood::Clingy if kind == BubbleKind::Cheeky && fastrand::f32() < 0.35 => {
-                BubbleKind::Flirty
-            }
-            _ => kind,
-        }
-    }
-
-    /// Turn interaction events into stats, affection and newly unlocked
-    /// achievements. Returns only the achievements that are new this tick.
-    fn apply_pet_events(
-        &mut self,
-        events: Vec<PetEvent>,
-    ) -> Vec<&'static achievements::Achievement> {
-        let kind = self.pet_kind;
-        for event in events {
-            match event {
-                PetEvent::Pat => {
-                    self.config.affection.add(kind, 1);
-                    self.config.stats.pats = self.config.stats.pats.saturating_add(1);
-                }
-                PetEvent::Poke => {
-                    self.config.stats.pokes = self.config.stats.pokes.saturating_add(1);
-                }
-                PetEvent::Fling => {
-                    self.config.stats.flings = self.config.stats.flings.saturating_add(1);
-                }
-                PetEvent::Landed { distance } => {
-                    let distance = distance.round().max(0.0) as u32;
-                    if distance > self.config.stats.best_fling {
-                        self.config.stats.best_fling = distance;
-                    }
-                }
-                PetEvent::FakeDeath => {
-                    self.config.stats.fake_deaths = self.config.stats.fake_deaths.saturating_add(1);
-                }
-            }
-        }
-
-        let best_affection = self.config.affection.best();
-        let unlocked = achievements::pending(&self.config.stats, best_affection);
-        if !unlocked.is_empty() {
-            for achievement in &unlocked {
-                self.config.stats.unlock(achievement.id);
-                logging::info(&format!(
-                    "achievement unlocked: {} ({}: {})",
-                    achievement.id, achievement.title, achievement.desc
-                ));
-            }
-            self.config.save();
-        }
-        unlocked
-    }
-
     fn toggle_play(&mut self) {
         let now = Instant::now();
         if self.play_active_at(now) {
@@ -1336,42 +1389,317 @@ impl App {
             }
             self.play_until = Some(now + PLAY_DURATION);
             self.play_cooldown_until = now + PLAY_DURATION + PLAY_COOLDOWN;
-            self.config.stats.play_sessions = self.config.stats.play_sessions.saturating_add(1);
+            self.prank = None;
+            if self.perch.is_some() {
+                self.detach_perch(now);
+            }
             self.last_render = None;
             self.last_tick = now;
             logging::info("play session started");
-            if let Some(pet) = self.pet.as_mut() {
-                pet.set_clingy(
-                    mood::mood_for(self.config.affection.get(self.pet_kind)).is_clingy(),
-                );
-            }
-
-            let unlocked = achievements::pending(&self.config.stats, self.config.affection.best());
-            if !unlocked.is_empty() {
-                for achievement in &unlocked {
-                    self.config.stats.unlock(achievement.id);
-                    logging::info(&format!(
-                        "achievement unlocked: {} ({}: {})",
-                        achievement.id, achievement.title, achievement.desc
-                    ));
-                }
-                self.config.save();
-                if !self.quiet && self.show_bubble(BubbleKind::Achievement, now) {
-                    self.bubble_hold_until = Some(now + Duration::from_secs(3));
-                    if self.sound_enabled
-                        && let Some(audio) = self.audio.as_ref()
-                    {
-                        audio.play(Sound::Speak, self.volume_factor(), self.pet_kind);
-                    }
-                }
-            }
         }
 
         let state = self.tray_state();
         if let Some(tray) = self.tray.as_ref() {
             tray.set_state(state);
         }
-        self.last_tray_status = Some((state.status, state.mood));
+        self.last_tray_status = Some(state.status);
+    }
+
+    fn prank_active(&self) -> bool {
+        self.prank.is_some()
+    }
+
+    fn cancel_prank(&mut self, now: Instant) {
+        if self.prank.take().is_some() {
+            self.prank_next_at = now + Duration::from_secs(240);
+            logging::info("mischief prank cancelled");
+        }
+    }
+
+    fn maybe_start_prank(&mut self, now: Instant) {
+        if !self.config.mischief
+            || self.auto_hidden
+            || !self.visible
+            || self.prank.is_some()
+            || self.perch.is_some()
+        {
+            return;
+        }
+        let prank_idle = if std::env::var_os("DESK_PET_FAST").is_some() {
+            3
+        } else {
+            90
+        };
+        if now < self.prank_next_at || system::system_idle() < Duration::from_secs(prank_idle) {
+            return;
+        }
+        let Some((cursor_x, cursor_y)) = system::cursor_pos() else {
+            return;
+        };
+        let Some(pet) = self.pet.as_ref() else {
+            return;
+        };
+        if !pet.is_idle() {
+            return;
+        }
+        let work = system::work_area_at(pet.x.round() as i32, pet.y.round() as i32);
+        if cursor_x < work.left
+            || cursor_x > work.right
+            || cursor_y < work.top
+            || cursor_y > work.bottom
+        {
+            return;
+        }
+        let horizontal = (pet.x - cursor_x as f32).abs();
+        if horizontal > 600.0 {
+            return;
+        }
+        let kind = if cursor_y >= work.bottom - 100 && horizontal <= 200.0 {
+            PrankKind::Sit
+        } else {
+            PrankKind::Tug
+        };
+        if let Some(pet) = self.pet.as_mut() {
+            pet.walk_toward(cursor_x as f32);
+        }
+        self.prank = Some(PrankState {
+            kind,
+            until: now + Duration::from_secs(4),
+            tug_at: now + Duration::from_millis(1400),
+            tug_left: 96.0,
+            commanded: None,
+        });
+        self.prank_next_at = now + Duration::from_secs(240);
+        if self.sound_enabled
+            && let Some(audio) = self.audio.as_ref()
+        {
+            let sound = if kind == PrankKind::Tug {
+                Sound::Scratch
+            } else {
+                Sound::Speak
+            };
+            audio.play(sound, self.volume_factor(), self.pet_kind);
+        }
+        if !self.quiet {
+            self.show_bubble(BubbleKind::Prank, now);
+        }
+        logging::info("mischief prank started");
+    }
+
+    fn update_prank(&mut self, now: Instant) {
+        let Some(mut prank) = self.prank.take() else {
+            return;
+        };
+        let mut cancel = left_button_down() || system::system_idle() < Duration::from_secs(1);
+        if let Some(pet) = self.pet.as_ref() {
+            if pet.is_dragging()
+                || pet.is_playing()
+                || pet.is_sleeping()
+                || pet.is_acting()
+                || pet.is_in_form()
+            {
+                cancel = true;
+            }
+        } else {
+            cancel = true;
+        }
+
+        if cancel {
+            self.cancel_prank(now);
+            return;
+        }
+
+        if now >= prank.until {
+            self.prank_next_at = now + Duration::from_secs(240);
+            return;
+        }
+
+        if prank.kind == PrankKind::Tug && now >= prank.tug_at && prank.tug_left > 0.0 {
+            let Some((cursor_x, cursor_y)) = system::cursor_pos() else {
+                self.cancel_prank(now);
+                return;
+            };
+            if let Some((last_x, last_y)) = prank.commanded
+                && ((cursor_x - last_x).abs() > 4 || (cursor_y - last_y).abs() > 4)
+            {
+                self.cancel_prank(now);
+                return;
+            }
+
+            let Some(pet) = self.pet.as_ref() else {
+                self.cancel_prank(now);
+                return;
+            };
+            let work = system::work_area_at(pet.x.round() as i32, pet.y.round() as i32);
+            let target_x = pet.x.round() as i32;
+            let target_y = (work.bottom - 24).max(work.top);
+            let dx = target_x - cursor_x;
+            let dy = target_y - cursor_y;
+            let distance = ((dx * dx + dy * dy) as f32).sqrt();
+            let step = prank_tug_step(distance, prank.tug_left);
+            if step <= 0.0 {
+                prank.tug_left = 0.0;
+            } else {
+                let next_x = cursor_x + (dx as f32 / distance * step).round() as i32;
+                let next_y = cursor_y + (dy as f32 / distance * step).round() as i32;
+                if !system::set_cursor_pos(next_x, next_y) {
+                    self.cancel_prank(now);
+                    return;
+                }
+                prank.tug_left -= step;
+                prank.commanded = Some((next_x, next_y));
+                prank.tug_at = now + Duration::from_millis(50);
+            }
+        }
+
+        self.prank = Some(prank);
+    }
+
+    fn perch_active(&self) -> bool {
+        self.perch.is_some()
+    }
+
+    fn clear_perch(&mut self, now: Instant) {
+        self.perch = None;
+        self.next_perch_at = now + Duration::from_secs(240);
+    }
+
+    fn detach_perch(&mut self, now: Instant) {
+        if let Some(pet) = self.pet.as_mut() {
+            let work = system::work_area_at(pet.x.round() as i32, pet.y.round() as i32);
+            pet.detach_to_desktop(work);
+        }
+        self.perch = None;
+        self.next_perch_at = now + Duration::from_secs(240);
+        logging::info("pet dropped from window perch");
+    }
+
+    fn maybe_start_perch(&mut self, now: Instant) {
+        let half_width = self.window_size.0 as f32 * 0.5;
+        if !self.config.perch
+            || self.auto_hidden
+            || !self.visible
+            || self.perch.is_some()
+            || self.prank_active()
+            || self.play_active()
+            || now < self.next_perch_at
+            || system::system_idle() > Duration::from_secs(60)
+        {
+            return;
+        }
+        let Some(pet) = self.pet.as_ref() else {
+            return;
+        };
+        if !pet.is_idle() {
+            return;
+        }
+        let Some(layered) = self.layered.as_ref() else {
+            return;
+        };
+        let window = system::foreground_window_for_perch(
+            layered.hwnd().0 as isize,
+            std::process::id(),
+            self.window_size.0,
+            self.window_size.1,
+        );
+        let Some(window) = window else {
+            return;
+        };
+        let pet_x = pet.x.round() as i32;
+        let pet_y = pet.y.round() as i32;
+        if pet_x < window.monitor_left
+            || pet_x > window.monitor_right
+            || pet_y < window.monitor_top
+            || pet_y > window.monitor_bottom
+        {
+            return;
+        }
+        if system::dpi_at((window.left + window.right) / 2, window.top + 2) != self.current_dpi {
+            return;
+        }
+        let Some(surface) = Surface::window_top(window.left, window.right, window.top, half_width)
+        else {
+            return;
+        };
+        let target_x = (window.left + window.right) as f32 * 0.5;
+        if let Some(pet) = self.pet.as_mut() {
+            pet.begin_leap(surface, target_x);
+        }
+        self.perch = Some(PerchState {
+            hwnd: window.hwnd,
+            rect: window,
+            until: now + Duration::from_secs(12),
+        });
+        self.next_perch_at = now + Duration::from_secs(300);
+        if !self.quiet {
+            self.show_bubble(BubbleKind::Perch, now);
+        }
+        logging::info("pet leaping onto a window perch");
+    }
+
+    fn update_perch(&mut self, now: Instant) {
+        let Some(perch) = self.perch else {
+            return;
+        };
+        if !self.config.perch || !self.visible || self.auto_hidden {
+            self.detach_perch(now);
+            return;
+        }
+        if let Some(pet) = self.pet.as_ref()
+            && ((pet.is_dragging() && pet.is_drag_moved())
+                || pet.is_playing()
+                || pet.is_airborne() && !pet.is_leaping())
+        {
+            self.clear_perch(now);
+            return;
+        }
+        if now >= perch.until {
+            self.detach_perch(now);
+            return;
+        }
+        let Some(layered) = self.layered.as_ref() else {
+            self.clear_perch(now);
+            return;
+        };
+        let Some(window) = system::foreground_window_for_perch(
+            layered.hwnd().0 as isize,
+            std::process::id(),
+            self.window_size.0,
+            self.window_size.1,
+        ) else {
+            self.detach_perch(now);
+            return;
+        };
+        if window.hwnd != perch.hwnd {
+            self.detach_perch(now);
+            return;
+        }
+
+        let dx = window.left - perch.rect.left;
+        let dy = window.top - perch.rect.top;
+        if dx.abs() > 300 || dy.abs() > 300 {
+            self.detach_perch(now);
+            return;
+        }
+        let Some(surface) = Surface::window_top(
+            window.left,
+            window.right,
+            window.top,
+            self.window_size.0 as f32 * 0.5,
+        ) else {
+            self.detach_perch(now);
+            return;
+        };
+        if let Some(pet) = self.pet.as_mut() {
+            pet.x += dx as f32;
+            let (min_x, max_x) = surface.bounds();
+            pet.x = pet.x.clamp(min_x, max_x);
+        }
+        self.perch = Some(PerchState {
+            hwnd: window.hwnd,
+            rect: window,
+            until: perch.until,
+        });
     }
 
     fn particle_anchors(&self) -> (f32, f32, f32) {
@@ -1424,9 +1752,15 @@ impl App {
             }
             BubbleKind::Pet => self.particles.spawn_burst(ParticleKind::Heart, cx, head, 6),
             BubbleKind::Play => self.particles.spawn_burst(ParticleKind::Star, cx, head, 3),
-            BubbleKind::Achievement => {
-                self.particles.spawn_burst(ParticleKind::Star, cx, head, 8);
+            BubbleKind::Act | BubbleKind::Form | BubbleKind::Perch => {
+                self.particles.spawn_burst(ParticleKind::Star, cx, head, 3);
             }
+            BubbleKind::Prank => self.particles.spawn_burst(ParticleKind::Star, cx, head, 3),
+            BubbleKind::EnvCpu => self.particles.spawn_burst(ParticleKind::Anger, cx, head, 3),
+            BubbleKind::EnvBattery => {
+                self.particles.spawn_burst(ParticleKind::Sweat, cx, head, 2);
+            }
+            BubbleKind::EnvTired => self.particles.spawn_burst(ParticleKind::Zzz, cx, head, 1),
         }
     }
 
@@ -1699,9 +2033,26 @@ fn left_button_down() -> bool {
     unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000 != 0 }
 }
 
+fn prank_tug_step(distance: f32, remaining: f32) -> f32 {
+    if distance <= 1.0 || remaining <= 0.0 {
+        0.0
+    } else {
+        distance.min(10.0).min(remaining)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prank_tug_step_respects_the_budget() {
+        assert_eq!(prank_tug_step(100.0, 96.0), 10.0);
+        assert_eq!(prank_tug_step(100.0, 7.0), 7.0);
+        assert_eq!(prank_tug_step(5.0, 96.0), 5.0);
+        assert_eq!(prank_tug_step(0.5, 96.0), 0.0);
+        assert_eq!(prank_tug_step(100.0, 0.0), 0.0);
+    }
 
     #[test]
     fn bubble_hit_test_uses_current_window_position() {

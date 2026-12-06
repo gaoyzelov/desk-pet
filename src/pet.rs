@@ -1,10 +1,13 @@
 use std::time::Duration;
 
+use crate::acts::{self, ActKind, ActSpec, FormKind, FormSpec};
 use crate::anim::{Animator, Clip};
 use crate::audio::Sound;
 use crate::bubble::BubbleKind;
+use crate::effect::SpriteEffect;
 use crate::platform::windows::system::WorkArea;
 use crate::species::{PetAnimations, PetKind};
+use crate::surface::Surface;
 
 const WALK_SPEED: f32 = 70.0;
 const PLAY_SPEED: f32 = WALK_SPEED * 1.9;
@@ -23,16 +26,6 @@ const POUNCE_SECS: f32 = 0.45;
 const POUNCE_COOLDOWN: f32 = 1.2;
 /// Do not spam the same play bubble while the mouse stays in pounce range.
 const PLAY_BUBBLE_COOLDOWN: f32 = 4.0;
-
-/// Interaction events the app turns into stats, affection and achievements.
-#[derive(Copy, Clone, Debug, PartialEq)]
-pub enum PetEvent {
-    Pat,
-    Poke,
-    Fling,
-    Landed { distance: f32 },
-    FakeDeath,
-}
 
 #[derive(Debug)]
 enum State {
@@ -62,6 +55,20 @@ enum State {
     Pounce {
         timer: f32,
     },
+    Act {
+        spec: ActSpec,
+        timer: f32,
+    },
+    Form {
+        spec: FormSpec,
+        timer: f32,
+    },
+    Leap {
+        start: (f32, f32),
+        target: (f32, f32),
+        timer: f32,
+        duration: f32,
+    },
     Dead {
         timer: f32,
     },
@@ -74,24 +81,24 @@ pub struct Pet {
     pub vy: f32,
     pub anim: Animator,
     anims: PetAnimations,
+    kind: PetKind,
     state: State,
     half_width: f32,
     facing_right: bool,
     clock: f32,
+    next_act_at: f32,
     last_click_at: f32,
     click_streak: u32,
     drag_vx: f32,
     drag_vy: f32,
     last_work: WorkArea,
+    last_surface: Surface,
     sleep_after_secs: f32,
     nap_after_secs: f32,
     last_engaged: f32,
     wake_grace_until: f32,
     bubble_request: Option<BubbleKind>,
     sound_request: Option<Sound>,
-    events: Vec<PetEvent>,
-    pickup_x: f32,
-    clingy: bool,
     last_play_bubble_at: f32,
     last_pounce_at: f32,
     last_walk_bubble_at: f32,
@@ -109,24 +116,28 @@ impl Pet {
             vy: 0.0,
             anim: Animator::new(anims.idle),
             anims,
+            kind,
             state: State::Idle { next: 2.5 },
             half_width,
             facing_right: true,
             clock: 0.0,
+            next_act_at: if dev_fast() {
+                5.0
+            } else {
+                90.0 + fastrand::f32() * 90.0
+            },
             last_click_at: -10.0,
             click_streak: 0,
             drag_vx: 0.0,
             drag_vy: 0.0,
             last_work: work,
+            last_surface: Surface::desktop(work, half_width),
             sleep_after_secs: env_secs("DESK_PET_SLEEP_SECS", SLEEP_AFTER_SECS),
             nap_after_secs: env_secs("DESK_PET_NAP_SECS", NAP_AFTER_SECS),
             last_engaged: 0.0,
             wake_grace_until: 0.0,
             bubble_request: None,
             sound_request: None,
-            events: Vec::new(),
-            pickup_x: work.center_x(),
-            clingy: false,
             last_play_bubble_at: -100.0,
             last_pounce_at: -100.0,
             last_walk_bubble_at: -100.0,
@@ -171,6 +182,80 @@ impl Pet {
         matches!(&self.state, State::Chase | State::Pounce { .. })
     }
 
+    pub fn is_idle(&self) -> bool {
+        matches!(&self.state, State::Idle { .. })
+    }
+
+    /// Ask the pet to walk to a horizontal position (used by mischief).
+    pub fn walk_toward(&mut self, target_x: f32) {
+        self.facing_right = target_x >= self.x;
+        self.anim.set(if self.facing_right {
+            self.anims.walk_right
+        } else {
+            self.anims.walk_left
+        });
+        self.state = State::Walk { target_x };
+    }
+
+    pub fn is_leaping(&self) -> bool {
+        matches!(&self.state, State::Leap { .. })
+    }
+
+    pub fn begin_leap(&mut self, surface: Surface, target_x: f32) {
+        let (min_x, max_x) = surface.bounds();
+        let target_x = target_x.clamp(min_x, max_x);
+        self.facing_right = target_x >= self.x;
+        self.anim.set(if self.facing_right {
+            self.anims.jump_right
+        } else {
+            self.anims.jump_left
+        });
+        self.sound_request = Some(Sound::Fling);
+        self.state = State::Leap {
+            start: (self.x, self.y),
+            target: (target_x, surface.ground_y),
+            timer: 0.0,
+            duration: 0.45,
+        };
+    }
+
+    /// Leave a window surface and fall back to the desktop.
+    pub fn detach_to_desktop(&mut self, work: WorkArea) {
+        if matches!(self.state, State::Drag { .. } | State::Fall) {
+            return;
+        }
+        self.last_work = work;
+        self.last_surface = Surface::desktop(work, self.half_width);
+        self.vx = 0.0;
+        self.vy = 0.0;
+        self.anim.set(if self.facing_right {
+            self.anims.jump_right
+        } else {
+            self.anims.jump_left
+        });
+        self.state = State::Fall;
+    }
+
+    pub fn is_acting(&self) -> bool {
+        matches!(&self.state, State::Act { .. })
+    }
+
+    pub fn is_in_form(&self) -> bool {
+        matches!(&self.state, State::Form { .. })
+    }
+
+    pub fn effect(&self) -> SpriteEffect {
+        let mut effect = match &self.state {
+            State::Act { spec, .. } => spec.effect,
+            State::Form { spec, .. } => spec.effect,
+            _ => SpriteEffect::default(),
+        };
+        if effect.glitch > 0 {
+            effect.phase = (self.clock * 12.0) as u8;
+        }
+        effect
+    }
+
     /// How long the event loop may sleep before this pet needs another update.
     /// Idle animations run at 1-8 fps, so waking at 20 Hz only burns CPU.
     pub fn next_wake(&self) -> Duration {
@@ -196,17 +281,14 @@ impl Pet {
             State::Dead { timer } => Duration::from_secs_f32(timer.max(0.0))
                 .min(Duration::from_millis(100))
                 .max(MIN_WAKE),
+            State::Act { .. } | State::Form { .. } => self
+                .anim
+                .time_to_next_frame()
+                .unwrap_or(Duration::from_millis(50))
+                .min(Duration::from_millis(50))
+                .max(MIN_WAKE),
             _ => MIN_WAKE,
         }
-    }
-
-    pub fn set_clingy(&mut self, clingy: bool) {
-        self.clingy = clingy;
-    }
-
-    /// Drain interaction events for stats and achievements.
-    pub fn take_events(&mut self) -> Vec<PetEvent> {
-        std::mem::take(&mut self.events)
     }
 
     pub fn set_half_width(&mut self, half_width: f32) {
@@ -215,18 +297,25 @@ impl Pet {
 
     pub fn set_profile(&mut self, kind: PetKind) {
         self.anims = kind.animations();
+        self.kind = kind;
         self.state = State::Idle { next: 1.2 };
         self.anim.set(self.anims.idle);
+        self.next_act_at = self.clock
+            + if dev_fast() {
+                8.0
+            } else {
+                90.0 + fastrand::f32() * 90.0
+            };
         self.bubble_request = None;
         self.sound_request = None;
-        self.events.clear();
         self.click_streak = 0;
     }
 
     pub fn recall(&mut self, work: WorkArea) {
         self.last_work = work;
+        self.last_surface = Surface::desktop(work, self.half_width);
         self.x = work.center_x();
-        self.y = work.bottom as f32;
+        self.y = self.last_surface.ground_y;
         self.vx = 0.0;
         self.vy = 0.0;
         self.drag_vx = 0.0;
@@ -235,7 +324,6 @@ impl Pet {
         self.wake_grace_until = self.clock + WAKE_GRACE_SECS;
         self.bubble_request = None;
         self.sound_request = None;
-        self.events.clear();
         self.enter_idle(1.5, 3.0);
     }
 
@@ -252,12 +340,14 @@ impl Pet {
         &mut self,
         dt: f32,
         work: WorkArea,
+        surface: Surface,
         cursor: Option<(f32, f32)>,
         system_idle_secs: f32,
         playing: bool,
     ) {
         self.clock += dt;
         self.last_work = work;
+        self.last_surface = surface;
         self.anim.advance(dt);
 
         if let Some((cx, cy)) = cursor
@@ -275,18 +365,21 @@ impl Pet {
                 }
                 if system_idle_secs >= self.sleep_after_secs && self.clock >= self.wake_grace_until
                 {
-                    self.y = work.bottom as f32;
+                    self.y = self.last_surface.ground_y;
                     self.enter_sleep();
                     return;
                 }
                 if self.clock - self.last_engaged >= self.nap_after_secs
                     && self.clock >= self.wake_grace_until
                 {
-                    self.y = work.bottom as f32;
+                    self.y = self.last_surface.ground_y;
                     self.enter_sleep();
                     return;
                 }
                 if next <= dt {
+                    if self.try_start_antics() {
+                        return;
+                    }
                     self.choose_idle_behavior(work, cursor);
                     return;
                 }
@@ -299,11 +392,13 @@ impl Pet {
                 }
                 if system_idle_secs >= self.sleep_after_secs && self.clock >= self.wake_grace_until
                 {
-                    self.y = work.bottom as f32;
+                    self.y = self.last_surface.ground_y;
                     self.enter_sleep();
                     return;
                 }
 
+                let (min_x, max_x) = surface.bounds();
+                let target_x = target_x.clamp(min_x, max_x);
                 let dx = target_x - self.x;
                 let step = WALK_SPEED * dt;
                 if dx.abs() <= step + 2.0 {
@@ -323,7 +418,7 @@ impl Pet {
                 if self.anim.clip.row != clip.row {
                     self.anim.set(clip);
                 }
-                self.y = work.bottom as f32;
+                self.y = self.last_surface.ground_y;
                 State::Walk { target_x }
             }
             State::Sleep => {
@@ -341,7 +436,7 @@ impl Pet {
                     self.enter_react(self.anims.yawn, Sound::Yawn);
                     return;
                 }
-                self.y = work.bottom as f32;
+                self.y = self.last_surface.ground_y;
                 State::Sleep
             }
             State::Drag {
@@ -384,13 +479,12 @@ impl Pet {
                 // A long, still press on the head is a pat. Fire it while the
                 // button is held so the pet reacts immediately. Petting only
                 // works while it is standing on the ground.
-                let grounded = (self.y - work.bottom as f32).abs() < 1.5;
+                let grounded = (self.y - surface.ground_y).abs() < 1.5;
                 if head && grounded && !moved && !patted && self.clock - press_at >= PAT_HOLD_SECS {
                     patted = true;
                     self.bubble_request = Some(BubbleKind::Pet);
                     self.sound_request = Some(Sound::Meow);
                     self.anim.set(self.anims.meow);
-                    self.events.push(PetEvent::Pat);
                 }
 
                 State::Drag {
@@ -409,7 +503,7 @@ impl Pet {
                 self.x += self.vx * dt;
                 self.y += self.vy * dt;
 
-                let (min_x, max_x) = x_bounds(work, self.half_width);
+                let (min_x, max_x) = surface.bounds();
                 if self.x < min_x {
                     self.x = min_x;
                     self.vx = -self.vx * 0.4;
@@ -418,23 +512,19 @@ impl Pet {
                     self.vx = -self.vx * 0.4;
                 }
 
-                if self.y >= work.bottom as f32 {
-                    self.y = work.bottom as f32;
+                if self.y >= surface.ground_y {
+                    self.y = surface.ground_y;
                     self.vx = 0.0;
                     self.vy = 0.0;
                     self.anim.set(self.anims.land);
                     self.sound_request = Some(Sound::Land);
-                    let distance = (self.x - self.pickup_x).abs();
-                    if distance >= 1.0 {
-                        self.events.push(PetEvent::Landed { distance });
-                    }
                     State::Land { timer: 0.22 }
                 } else {
                     State::Fall
                 }
             }
             State::Land { timer } => {
-                self.y = work.bottom as f32;
+                self.y = self.last_surface.ground_y;
                 if timer - dt <= 0.0 {
                     self.enter_idle(1.5, 4.0);
                     return;
@@ -442,7 +532,7 @@ impl Pet {
                 State::Land { timer: timer - dt }
             }
             State::React => {
-                self.y = work.bottom as f32;
+                self.y = self.last_surface.ground_y;
                 if playing {
                     self.enter_chase(cursor);
                     return;
@@ -462,7 +552,7 @@ impl Pet {
                     self.enter_idle(1.0, 2.5);
                     return;
                 };
-                let (min_x, max_x) = x_bounds(work, self.half_width);
+                let (min_x, max_x) = surface.bounds();
                 let target_x = cursor_x.clamp(min_x, max_x);
                 let dx = target_x - self.x;
 
@@ -484,7 +574,7 @@ impl Pet {
                     } else {
                         self.anims.jump_left
                     });
-                    self.y = work.bottom as f32;
+                    self.y = self.last_surface.ground_y;
                     self.state = State::Pounce { timer: POUNCE_SECS };
                     return;
                 }
@@ -494,7 +584,7 @@ impl Pet {
                     if self.anim.clip.row != self.anims.idle.row {
                         self.anim.set(self.anims.idle);
                     }
-                    self.y = work.bottom as f32;
+                    self.y = self.last_surface.ground_y;
                     State::Chase
                 } else {
                     let step = (PLAY_SPEED * dt).min(dx.abs());
@@ -508,12 +598,12 @@ impl Pet {
                     if self.anim.clip.row != clip.row {
                         self.anim.set(clip);
                     }
-                    self.y = work.bottom as f32;
+                    self.y = self.last_surface.ground_y;
                     State::Chase
                 }
             }
             State::Pounce { timer } => {
-                self.y = work.bottom as f32;
+                self.y = self.last_surface.ground_y;
                 if timer - dt <= 0.0 {
                     if playing {
                         self.enter_chase(cursor);
@@ -524,8 +614,70 @@ impl Pet {
                 }
                 State::Pounce { timer: timer - dt }
             }
+            State::Act { spec, mut timer } => {
+                if playing {
+                    self.enter_chase(cursor);
+                    return;
+                }
+                if system_idle_secs >= self.sleep_after_secs && self.clock >= self.wake_grace_until
+                {
+                    self.enter_sleep();
+                    return;
+                }
+                self.y = self.last_surface.ground_y;
+                timer -= dt;
+                if timer <= 0.0 {
+                    self.enter_idle(1.2, 2.8);
+                    return;
+                }
+                State::Act { spec, timer }
+            }
+            State::Form { spec, mut timer } => {
+                if playing {
+                    self.enter_chase(cursor);
+                    return;
+                }
+                if system_idle_secs >= self.sleep_after_secs && self.clock >= self.wake_grace_until
+                {
+                    self.enter_sleep();
+                    return;
+                }
+                self.y = self.last_surface.ground_y;
+                timer -= dt;
+                if timer <= 0.0 {
+                    if spec.kind == FormKind::MimicDisguise {
+                        self.start_act(ActKind::MimicReveal);
+                    } else {
+                        self.enter_idle(1.2, 2.8);
+                    }
+                    return;
+                }
+                State::Form { spec, timer }
+            }
+            State::Leap {
+                start,
+                target,
+                mut timer,
+                duration,
+            } => {
+                timer += dt;
+                let progress = (timer / duration).clamp(0.0, 1.0);
+                self.x = start.0 + (target.0 - start.0) * progress;
+                self.y = start.1 + (target.1 - start.1) * progress;
+                if progress >= 1.0 {
+                    self.y = surface.ground_y;
+                    self.enter_idle(1.5, 3.0);
+                    return;
+                }
+                State::Leap {
+                    start,
+                    target,
+                    timer,
+                    duration,
+                }
+            }
             State::Dead { timer } => {
-                self.y = work.bottom as f32;
+                self.y = self.last_surface.ground_y;
                 if timer - dt <= 0.0 {
                     self.enter_idle(2.0, 4.0);
                     return;
@@ -534,8 +686,11 @@ impl Pet {
             }
         };
 
-        if !matches!(&next_state, State::Drag { .. } | State::Fall) {
-            self.y = work.bottom as f32;
+        if !matches!(
+            &next_state,
+            State::Drag { .. } | State::Fall | State::Leap { .. }
+        ) {
+            self.y = self.last_surface.ground_y;
         }
         self.state = next_state;
     }
@@ -552,7 +707,13 @@ impl Pet {
             return false;
         }
 
-        self.pickup_x = self.x;
+        if let State::Form { spec, .. } = &self.state
+            && spec.kind == FormKind::MimicDisguise
+        {
+            self.start_act(ActKind::MimicReveal);
+            return false;
+        }
+
         self.state = State::Drag {
             grab_dx: self.x - cursor.0,
             grab_dy: self.y - cursor.1,
@@ -585,7 +746,7 @@ impl Pet {
         };
 
         if !moved {
-            self.y = self.last_work.bottom as f32;
+            self.y = self.last_surface.ground_y;
 
             if patted {
                 // The pet already reacted when the hold threshold was reached.
@@ -595,12 +756,11 @@ impl Pet {
             }
 
             if head
-                && (self.y - self.last_work.bottom as f32).abs() < 1.5
+                && (self.y - self.last_surface.ground_y).abs() < 1.5
                 && self.clock - press_at >= PAT_HOLD_SECS
             {
                 self.bubble_request = Some(BubbleKind::Pet);
                 self.sound_request = Some(Sound::Meow);
-                self.events.push(PetEvent::Pat);
                 self.click_streak = 0;
                 self.enter_react(self.anims.meow, Sound::Meow);
                 return;
@@ -612,7 +772,6 @@ impl Pet {
                 1
             };
             self.last_click_at = self.clock;
-            self.events.push(PetEvent::Poke);
 
             if self.click_streak >= 4 {
                 self.enter_dead();
@@ -650,7 +809,6 @@ impl Pet {
             self.anim.set(clip);
             self.bubble_request = Some(BubbleKind::Fall);
             self.sound_request = Some(Sound::Fling);
-            self.events.push(PetEvent::Fling);
             self.state = State::Fall;
         }
     }
@@ -698,6 +856,52 @@ impl Pet {
         }
     }
 
+    fn try_start_antics(&mut self) -> bool {
+        if self.clock < self.next_act_at {
+            return false;
+        }
+        if fastrand::f32() < 0.35
+            && let Some(kind) = acts::random_form(self.kind, fastrand::f32())
+        {
+            self.start_form(kind);
+        } else if let Some(kind) = acts::random_act(self.kind, fastrand::f32()) {
+            self.start_act(kind);
+        } else {
+            return false;
+        }
+        self.next_act_at = self.clock
+            + if dev_fast() {
+                8.0 + fastrand::f32() * 7.0
+            } else {
+                120.0 + fastrand::f32() * 180.0
+            };
+        true
+    }
+
+    fn start_act(&mut self, kind: ActKind) {
+        let spec = acts::act_spec(kind, self.facing_right);
+        crate::logging::info(&format!("pet act: {kind:?}"));
+        self.bubble_request = Some(spec.bubble);
+        self.sound_request = spec.sound;
+        self.anim.set(spec.clip);
+        self.state = State::Act {
+            spec,
+            timer: spec.duration,
+        };
+    }
+
+    fn start_form(&mut self, kind: FormKind) {
+        let spec = acts::form_spec(kind);
+        crate::logging::info(&format!("pet form: {kind:?}"));
+        self.bubble_request = Some(spec.bubble);
+        self.sound_request = spec.sound;
+        self.anim.set(spec.clip);
+        self.state = State::Form {
+            spec,
+            timer: spec.duration,
+        };
+    }
+
     fn enter_idle(&mut self, min: f32, max: f32) {
         self.state = State::Idle {
             next: min + fastrand::f32() * (max - min),
@@ -706,8 +910,8 @@ impl Pet {
     }
 
     fn enter_walk(&mut self, work: WorkArea, cursor: Option<(f32, f32)>) {
-        let (min_x, max_x) = x_bounds(work, self.half_width);
-        let toward_cursor = if self.clingy { 0.8 } else { 0.55 };
+        let (min_x, max_x) = self.last_surface.bounds();
+        let toward_cursor = 0.55;
         let target_x = if let Some((cursor_x, _)) = cursor
             && fastrand::f32() < toward_cursor
         {
@@ -755,7 +959,6 @@ impl Pet {
         self.bubble_request = Some(BubbleKind::Dead);
         self.sound_request = Some(Sound::Land);
         self.anim.set(self.anims.dead);
-        self.events.push(PetEvent::FakeDeath);
         self.state = State::Dead { timer: 2.8 };
     }
 
@@ -805,6 +1008,10 @@ fn distance(a: (f32, f32), b: (f32, f32)) -> f32 {
     (dx * dx + dy * dy).sqrt()
 }
 
+fn dev_fast() -> bool {
+    std::env::var_os("DESK_PET_FAST").is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -830,7 +1037,7 @@ mod tests {
         let work = work_area();
         let mut pet = Pet::new(work, 80.0, PetKind::GumBot);
         pet.nap_after_secs = 0.0;
-        pet.update(0.016, work, None, 0.0, false);
+        pet.update(0.016, work, Surface::desktop(work, 80.0), None, 0.0, false);
         assert!(pet.is_sleeping());
     }
 
@@ -839,11 +1046,18 @@ mod tests {
         let work = work_area();
         let mut pet = Pet::new(work, 80.0, PetKind::GumBot);
         pet.nap_after_secs = 0.0;
-        pet.update(0.016, work, None, 0.0, false);
+        pet.update(0.016, work, Surface::desktop(work, 80.0), None, 0.0, false);
         assert!(pet.is_sleeping());
 
         let cursor = (pet.x, pet.y - 40.0);
-        pet.update(0.016, work, Some(cursor), 0.0, false);
+        pet.update(
+            0.016,
+            work,
+            Surface::desktop(work, 80.0),
+            Some(cursor),
+            0.0,
+            false,
+        );
         assert!(!pet.is_sleeping());
         assert!(!pet.is_dragging());
     }
@@ -853,7 +1067,7 @@ mod tests {
         let work = work_area();
         let mut pet = Pet::new(work, 80.0, PetKind::GumBot);
         pet.nap_after_secs = 0.0;
-        pet.update(0.016, work, None, 0.0, false);
+        pet.update(0.016, work, Surface::desktop(work, 80.0), None, 0.0, false);
         assert!(pet.is_sleeping());
 
         let started_drag = pet.on_pointer_down((pet.x, pet.y), false);
@@ -883,6 +1097,7 @@ mod tests {
         pet.update(
             0.016,
             work,
+            Surface::desktop(work, 80.0),
             Some((start.0 + 30.0, start.1 - 40.0)),
             0.0,
             false,
@@ -891,7 +1106,7 @@ mod tests {
         pet.on_pointer_up();
 
         for _ in 0..200 {
-            pet.update(0.016, work, None, 0.0, false);
+            pet.update(0.016, work, Surface::desktop(work, 80.0), None, 0.0, false);
         }
         assert!(!pet.is_dragging());
         assert!(!pet.is_airborne());
@@ -916,17 +1131,19 @@ mod tests {
         assert!(pet.on_pointer_down(cursor, true));
 
         for _ in 0..50 {
-            pet.update(0.016, work, Some(cursor), 0.0, false);
+            pet.update(
+                0.016,
+                work,
+                Surface::desktop(work, 80.0),
+                Some(cursor),
+                0.0,
+                false,
+            );
         }
-        let events = pet.take_events();
-        assert!(events.iter().any(|event| matches!(event, PetEvent::Pat)));
+        assert_eq!(pet.take_bubble_request(), Some(BubbleKind::Pet));
 
         pet.on_pointer_up();
-        assert!(
-            !pet.take_events()
-                .iter()
-                .any(|event| matches!(event, PetEvent::Poke))
-        );
+        assert_eq!(pet.take_bubble_request(), None);
     }
 
     #[test]
@@ -935,11 +1152,7 @@ mod tests {
         let mut pet = Pet::new(work, 80.0, PetKind::GumBot);
         assert!(pet.on_pointer_down((pet.x, pet.y - 100.0), true));
         pet.on_pointer_up();
-        assert!(
-            pet.take_events()
-                .iter()
-                .any(|event| matches!(event, PetEvent::Poke))
-        );
+        assert!(pet.take_bubble_request().is_some());
     }
 
     #[test]
@@ -950,42 +1163,29 @@ mod tests {
         let target = (start_x + 400.0, pet.y - 40.0);
 
         for _ in 0..120 {
-            pet.update(0.016, work, Some(target), 0.0, true);
+            pet.update(
+                0.016,
+                work,
+                Surface::desktop(work, 80.0),
+                Some(target),
+                0.0,
+                true,
+            );
         }
         assert!(pet.x > start_x + 100.0);
         assert!(pet.is_playing());
 
         for _ in 0..60 {
-            pet.update(0.016, work, Some(target), 0.0, false);
+            pet.update(
+                0.016,
+                work,
+                Surface::desktop(work, 80.0),
+                Some(target),
+                0.0,
+                false,
+            );
         }
         assert!(!pet.is_playing());
-    }
-
-    #[test]
-    fn landing_reports_the_flight_distance() {
-        let work = work_area();
-        let mut pet = Pet::new(work, 80.0, PetKind::GumBot);
-        let start = (pet.x, pet.y);
-        assert!(pet.on_pointer_down(start, false));
-        pet.update(
-            0.016,
-            work,
-            Some((start.0 + 300.0, start.1 - 50.0)),
-            0.0,
-            false,
-        );
-        pet.on_pointer_up();
-
-        let mut distance = None;
-        for _ in 0..300 {
-            pet.update(0.016, work, None, 0.0, false);
-            for event in pet.take_events() {
-                if let PetEvent::Landed { distance: value } = event {
-                    distance = Some(value);
-                }
-            }
-        }
-        assert!(distance.unwrap_or(0.0) > 100.0);
     }
 
     #[test]
@@ -1013,9 +1213,40 @@ mod tests {
         let work = work_area();
         let mut pet = Pet::new(work, 80.0, PetKind::GumBot);
         pet.nap_after_secs = 0.0;
-        pet.update(0.016, work, None, 0.0, false);
+        pet.update(0.016, work, Surface::desktop(work, 80.0), None, 0.0, false);
         assert!(pet.is_sleeping());
         assert_eq!(pet.next_wake(), Duration::from_millis(100));
+    }
+
+    #[test]
+    fn leap_lands_on_the_window_surface() {
+        let work = work_area();
+        let mut pet = Pet::new(work, 80.0, PetKind::GumBot);
+        let surface = Surface::window_top(300, 1300, 500, 80.0).unwrap();
+        pet.begin_leap(surface, 900.0);
+        assert!(pet.is_leaping());
+        for _ in 0..60 {
+            pet.update(0.016, work, surface, None, 0.0, false);
+        }
+        assert!(!pet.is_leaping());
+        assert_eq!(pet.y, surface.ground_y);
+    }
+
+    #[test]
+    fn detaching_from_a_window_falls_to_the_desktop() {
+        let work = work_area();
+        let mut pet = Pet::new(work, 80.0, PetKind::GumBot);
+        let surface = Surface::window_top(300, 1300, 500, 80.0).unwrap();
+        pet.begin_leap(surface, 900.0);
+        for _ in 0..40 {
+            pet.update(0.016, work, surface, None, 0.0, false);
+        }
+        pet.detach_to_desktop(work);
+        assert!(pet.is_airborne());
+        for _ in 0..200 {
+            pet.update(0.016, work, Surface::desktop(work, 80.0), None, 0.0, false);
+        }
+        assert_eq!(pet.y, work.bottom as f32);
     }
 
     #[test]
