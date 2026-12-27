@@ -6,21 +6,30 @@ use std::time::{Duration, Instant};
 use rodio::cpal::traits::HostTrait;
 use rodio::{DeviceSinkBuilder, MixerDeviceSink, buffer::SamplesBuffer, cpal};
 
-use crate::species::PetKind;
+const SAMPLE_RATE: u32 = 44_100;
+const SR: f32 = SAMPLE_RATE as f32;
 
-/// Semantic sound events. The actual timbre is chosen by [`PetKind`], so the
-/// behavior FSM can keep using the same events for every pet.
-#[derive(Copy, Clone, Debug)]
+/// Sound events requested by the behavior state machine.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Sound {
     Grab,
-    Meow,
+    Nuzzle,
+    Poke,
+    Protest,
+    Chirp,
     Yawn,
-    Hiss,
-    Scratch,
+    Huff,
+    Pat,
     Land,
     Fling,
     Sleep,
     Speak,
+}
+
+impl Sound {
+    fn is_touch_voice(self) -> bool {
+        matches!(self, Self::Nuzzle | Self::Poke | Self::Protest)
+    }
 }
 
 pub struct Audio {
@@ -31,6 +40,7 @@ struct AudioState {
     sink: Option<MixerDeviceSink>,
     device_name: Option<String>,
     last_check: Instant,
+    last_played: Option<(Sound, Instant)>,
 }
 
 impl Audio {
@@ -48,13 +58,18 @@ impl Audio {
                 sink,
                 device_name,
                 last_check: Instant::now(),
+                last_played: None,
             }),
         }
     }
 
     /// Re-open the default output when Windows switches to another device.
-    pub fn play(&self, sound: Sound, volume: f32, pet: PetKind) {
+    pub fn play(&self, sound: Sound, volume: f32) {
+        let now = Instant::now();
         let mut state = self.state.borrow_mut();
+        if volume <= 0.0 || !can_play(state.last_played, sound, now) {
+            return;
+        }
         if !ensure_device(&mut state) {
             return;
         }
@@ -62,14 +77,30 @@ impl Audio {
             return;
         };
 
-        let samples = prepare_samples(sound, pet, volume);
+        let samples = prepare_samples(sound, volume);
         let source = SamplesBuffer::new(
             NonZero::new(1u16).expect("sample channels must be nonzero"),
-            NonZero::new(44_100u32).expect("sample rate must be nonzero"),
+            NonZero::new(SAMPLE_RATE).expect("sample rate must be nonzero"),
             samples,
         );
         sink.mixer().add(source);
+        state.last_played = Some((sound, now));
     }
+}
+
+// A bubble can accompany an action in the very same update. Let the
+// more informative gesture win instead of stacking two full-volume cues.
+fn can_play(last: Option<(Sound, Instant)>, next: Sound, now: Instant) -> bool {
+    let Some((previous, at)) = last else {
+        return true;
+    };
+    let gap_ms = match (previous, next) {
+        (_, Sound::Speak) => 800,
+        (a, b) if a == b => 160,
+        (a, b) if b.is_touch_voice() && !a.is_touch_voice() => 0,
+        _ => 55,
+    };
+    now.saturating_duration_since(at) >= Duration::from_millis(gap_ms)
 }
 
 fn ensure_device(state: &mut AudioState) -> bool {
@@ -114,286 +145,30 @@ fn open_sink() -> std::result::Result<MixerDeviceSink, rodio::DeviceSinkError> {
     Ok(sink)
 }
 
-fn prepare_samples(sound: Sound, pet: PetKind, volume: f32) -> Vec<f32> {
-    let mut samples = synth(sound, pet);
-    let volume = volume.clamp(0.0, 1.5);
+fn prepare_samples(sound: Sound, volume: f32) -> Vec<f32> {
+    let mut samples = synth(sound);
+    let gain = volume.clamp(0.0, 1.5);
     for sample in &mut samples {
-        *sample = (*sample * volume).clamp(-1.0, 1.0);
+        *sample = (*sample * gain).clamp(-1.0, 1.0);
     }
     samples
 }
 
-fn synth(sound: Sound, pet: PetKind) -> Vec<f32> {
-    match pet {
-        PetKind::GumBot => synth_gum_bot(sound),
-        PetKind::Mimic => synth_mimic(sound),
-        PetKind::LastTick => synth_cat(sound),
-        PetKind::MintDango => synth_mint(sound),
-    }
-}
-
-fn envelope(u: f32) -> f32 {
-    (u / 0.008).min(1.0) * ((1.0 - u) / 0.3).clamp(0.0, 1.0)
-}
-
-fn advance(phase: &mut f32, freq: f32) {
-    *phase += TAU * freq / 44_100.0;
-}
-
-fn square(phase: f32) -> f32 {
-    if phase.sin() >= 0.0 { 1.0 } else { -1.0 }
-}
-
-fn synth_gum_bot(sound: Sound) -> Vec<f32> {
-    let duration = match sound {
-        Sound::Grab => 0.08,
-        Sound::Meow => 0.22,
-        Sound::Yawn => 0.45,
-        Sound::Hiss => 0.22,
-        Sound::Scratch => 0.18,
-        Sound::Land => 0.12,
-        Sound::Fling => 0.25,
-        Sound::Sleep => 0.55,
-        Sound::Speak => 0.09,
+fn synth(sound: Sound) -> Vec<f32> {
+    // Duration, attack, decay and relative gain. Background reactions sit
+    // below direct touches; a landing has a short contact and a longer release.
+    let (duration, attack, decay, gain): (f32, f32, f32, f32) = match sound {
+        Sound::Grab => (0.110, 0.005, 3.2, 0.17),
+        Sound::Chirp | Sound::Nuzzle | Sound::Poke | Sound::Protest => (0.245, 0.012, 1.6, 0.14),
+        Sound::Yawn => (0.460, 0.052, 1.0, 0.105),
+        Sound::Huff => (0.175, 0.012, 2.1, 0.48),
+        Sound::Pat => (0.160, 0.005, 2.5, 0.72),
+        Sound::Land => (0.175, 0.003, 4.2, 0.20),
+        Sound::Fling => (0.225, 0.018, 1.3, 0.42),
+        Sound::Sleep => (0.490, 0.044, 1.0, 0.085),
+        Sound::Speak => (0.100, 0.005, 4.0, 0.095),
     };
-    let count = (duration * 44_100.0) as usize;
-    let mut out = Vec::with_capacity(count);
-    let mut phase = 0.0f32;
-    let mut noise_state = 0x51A7_2B9Du32;
-    let mut filtered = 0.0f32;
-
-    for i in 0..count {
-        let t = i as f32 / 44_100.0;
-        let u = (t / duration).clamp(0.0, 1.0);
-        let n = next_noise(&mut noise_state);
-
-        let sample = match sound {
-            Sound::Grab => {
-                let freq = 780.0 + 420.0 * (PI * u).sin();
-                advance(&mut phase, freq);
-                let gate = (TAU * 18.0 * t).sin().max(0.0).powi(2);
-                square(phase) * gate * 0.55
-            }
-            Sound::Meow => {
-                let freq = 680.0 + 430.0 * (PI * u).sin() + 35.0 * (TAU * 18.0 * t).sin();
-                advance(&mut phase, freq);
-                (phase.sin() + 0.25 * (2.0 * phase).sin()) * 0.55
-            }
-            Sound::Yawn => {
-                let freq = 520.0 - 360.0 * u;
-                advance(&mut phase, freq);
-                (phase.sin() * 0.6 + square(phase) * 0.15) * 0.7
-            }
-            Sound::Hiss => {
-                filtered = filtered * 0.82 + n * 0.18;
-                let gate = (TAU * 27.0 * t).sin().max(0.0).powi(2);
-                ((n - filtered) * 0.8 + square(phase) * 0.1) * gate
-            }
-            Sound::Scratch => {
-                filtered = filtered * 0.55 + n * 0.45;
-                let gate = (TAU * 38.0 * t).sin().max(0.0).powi(3);
-                (n - filtered) * gate
-            }
-            Sound::Land => {
-                let freq = 110.0 - 70.0 * u;
-                advance(&mut phase, freq);
-                phase.sin() * 0.85 + n * 0.08
-            }
-            Sound::Fling => {
-                filtered = filtered * 0.72 + n * 0.28;
-                let freq = 900.0 - 600.0 * u;
-                advance(&mut phase, freq);
-                (filtered * 0.6 + square(phase) * 0.15) * 0.8
-            }
-            Sound::Sleep => {
-                let freq = 430.0 - 330.0 * u;
-                advance(&mut phase, freq);
-                let pulse = (TAU * 1.6 * t - PI * 0.5).sin().max(0.0).powi(2);
-                phase.sin() * pulse * 0.9
-            }
-            Sound::Speak => {
-                let freq = 760.0 + 260.0 * (PI * u).sin();
-                advance(&mut phase, freq);
-                square(phase) * 0.35
-            }
-        };
-
-        out.push(sample * envelope(u) * 0.32);
-    }
-    out
-}
-
-fn synth_mimic(sound: Sound) -> Vec<f32> {
-    let duration = match sound {
-        Sound::Grab => 0.18,
-        Sound::Meow => 0.32,
-        Sound::Yawn => 0.42,
-        Sound::Hiss => 0.38,
-        Sound::Scratch => 0.24,
-        Sound::Land => 0.15,
-        Sound::Fling => 0.3,
-        Sound::Sleep => 0.52,
-        Sound::Speak => 0.16,
-    };
-    let count = (duration * 44_100.0) as usize;
-    let mut out = Vec::with_capacity(count);
-    let mut phase = 0.0f32;
-    let mut noise_state = 0x9E37_79B9u32;
-    let mut lowpass = 0.0f32;
-
-    for i in 0..count {
-        let t = i as f32 / 44_100.0;
-        let u = (t / duration).clamp(0.0, 1.0);
-        let n = next_noise(&mut noise_state);
-        lowpass = lowpass * 0.88 + n * 0.12;
-
-        let sample = match sound {
-            Sound::Grab => {
-                let freq = 120.0 + 40.0 * (TAU * 7.0 * t).sin();
-                advance(&mut phase, freq);
-                let creak = (0.55 + 0.45 * (TAU * 23.0 * t).sin()) * lowpass;
-                (phase.sin() * 0.25 + creak * 0.5) * 0.8
-            }
-            Sound::Meow => {
-                let freq = 150.0 - 45.0 * u + 12.0 * (TAU * 9.0 * t).sin();
-                advance(&mut phase, freq);
-                (phase.sin() + 0.35 * (2.0 * phase).sin()) * 0.55
-            }
-            Sound::Yawn => {
-                let freq = 190.0 - 105.0 * u;
-                advance(&mut phase, freq);
-                let creak = (0.5 + 0.5 * (TAU * 17.0 * t).sin()) * lowpass;
-                (phase.sin() * 0.4 + creak * 0.4) * 0.8
-            }
-            Sound::Hiss => {
-                let freq = 85.0 + 18.0 * (TAU * 5.0 * t).sin();
-                advance(&mut phase, freq);
-                (phase.sin() * 0.45 + (n - lowpass) * 0.45) * 0.9
-            }
-            Sound::Scratch => {
-                let bite = (TAU * 16.0 * t).sin().max(0.0).powi(5);
-                let freq = 130.0 - 75.0 * u;
-                advance(&mut phase, freq);
-                (n - lowpass) * bite * 0.9 + phase.sin() * bite * 0.3
-            }
-            Sound::Land => {
-                let freq = 95.0 - 55.0 * u;
-                advance(&mut phase, freq);
-                let thud = (-t * 24.0).exp();
-                (phase.sin() * thud + lowpass * 0.35) * 0.9
-            }
-            Sound::Fling => {
-                let freq = 250.0 - 180.0 * u;
-                advance(&mut phase, freq);
-                (lowpass * 0.8 + phase.sin() * 0.12) * 0.9
-            }
-            Sound::Sleep => {
-                let freq = 100.0 - 35.0 * u;
-                advance(&mut phase, freq);
-                let breath = (TAU * 1.2 * t - PI * 0.5).sin().max(0.0).powi(2);
-                (phase.sin() * breath * 0.7 + lowpass * breath * 0.3) * 0.8
-            }
-            Sound::Speak => {
-                let freq = 170.0 + 25.0 * (PI * u).sin();
-                advance(&mut phase, freq);
-                (phase.sin() * 0.5 + lowpass * 0.35) * 0.8
-            }
-        };
-
-        out.push(sample * envelope(u) * 0.32);
-    }
-    out
-}
-
-fn synth_cat(sound: Sound) -> Vec<f32> {
-    const SR: f32 = 44_100.0;
-    let duration = match sound {
-        Sound::Grab => 0.16,
-        Sound::Meow => 0.42,
-        Sound::Yawn => 0.45,
-        Sound::Hiss => 0.28,
-        Sound::Scratch => 0.22,
-        Sound::Land => 0.16,
-        Sound::Fling => 0.28,
-        Sound::Sleep => 0.5,
-        Sound::Speak => 0.14,
-    };
-    let count = (duration * SR) as usize;
-    let mut out = Vec::with_capacity(count);
-    let mut phase = 0.0f32;
-    let mut noise_state = 0x9E37_79B9u32;
-    let mut lowpass = 0.0f32;
-
-    for i in 0..count {
-        let t = i as f32 / SR;
-        let u = (t / duration).clamp(0.0, 1.0);
-        let envelope = (u / 0.06).min(1.0) * ((1.0 - u) / 0.28).clamp(0.0, 1.0);
-        let noise = next_noise(&mut noise_state);
-
-        let sample = match sound {
-            Sound::Meow => {
-                let freq =
-                    560.0 + 320.0 * (PI * u).sin() + 110.0 * u + 22.0 * (TAU * 23.0 * t).sin();
-                phase += TAU * freq / SR;
-                phase.sin() + 0.30 * (2.0 * phase).sin() + 0.12 * (3.0 * phase).sin()
-            }
-            Sound::Yawn => {
-                let freq = 340.0 - 160.0 * u + 10.0 * (TAU * 5.0 * t).sin();
-                phase += TAU * freq / SR;
-                phase.sin() * 0.9
-            }
-            Sound::Hiss => noise - lowpass * 0.92,
-            Sound::Scratch => {
-                lowpass = lowpass * 0.6 + noise * 0.4;
-                let gate = (TAU * 31.0 * t).sin().max(0.0).powi(3);
-                (noise - lowpass) * gate
-            }
-            Sound::Grab => {
-                let freq = 150.0 + 38.0 * (TAU * 9.0 * t).sin();
-                phase += TAU * freq / SR;
-                phase.sin() * 0.8 + noise * 0.15
-            }
-            Sound::Land => {
-                let freq = 100.0 - 60.0 * u;
-                phase += TAU * freq / SR;
-                phase.sin() * 0.9 + noise * 0.12
-            }
-            Sound::Fling => {
-                lowpass = lowpass * 0.82 + noise * 0.18;
-                noise - lowpass
-            }
-            Sound::Sleep => {
-                let freq = 235.0 - 40.0 * u;
-                phase += TAU * freq / SR;
-                let pulse = (TAU * 1.8 * t - PI * 0.5).sin().max(0.0).powi(3);
-                phase.sin() * pulse
-            }
-            Sound::Speak => {
-                let freq = 520.0 + 300.0 * (PI * u).sin();
-                phase += TAU * freq / SR;
-                phase.sin() * 0.9
-            }
-        };
-
-        out.push(sample * envelope * 0.28);
-    }
-
-    out
-}
-
-fn synth_mint(sound: Sound) -> Vec<f32> {
-    const SR: f32 = 44_100.0;
-    let duration = match sound {
-        Sound::Grab => 0.12,
-        Sound::Meow => 0.3,
-        Sound::Yawn => 0.5,
-        Sound::Hiss => 0.26,
-        Sound::Scratch => 0.2,
-        Sound::Land => 0.14,
-        Sound::Fling => 0.26,
-        Sound::Sleep => 0.55,
-        Sound::Speak => 0.12,
-    };
+    let release_secs = duration * 0.32;
     let count = (duration * SR) as usize;
     let mut out = Vec::with_capacity(count);
     let mut phase = 0.0f32;
@@ -403,54 +178,130 @@ fn synth_mint(sound: Sound) -> Vec<f32> {
     for i in 0..count {
         let t = i as f32 / SR;
         let u = (t / duration).clamp(0.0, 1.0);
-        let envelope = (u / 0.012).min(1.0) * ((1.0 - u) / 0.3).clamp(0.0, 1.0);
         let noise = next_noise(&mut noise_state);
-        lowpass = lowpass * 0.86 + noise * 0.14;
+        lowpass += 0.17 * (noise - lowpass);
+        // Use the same attack and release curve across the existing voice,
+        // movement and impact sounds. Both endpoints are exactly silent.
+        let attack_gain = (t / attack).min(1.0);
+        let remaining = (count - 1 - i) as f32 / SR;
+        let release_gain = (remaining / release_secs).min(1.0);
+        let envelope = attack_gain * release_gain * (-decay * u).exp();
 
         let sample = match sound {
             Sound::Grab => {
-                let freq = 540.0 + 260.0 * (PI * u).sin();
-                phase += TAU * freq / SR;
-                phase.sin() * 0.85
+                let hz = 360.0 + 155.0 * (PI * u).sin();
+                phase += TAU * hz / SR;
+                0.78 * phase.sin() + 0.32 * lowpass
             }
-            Sound::Meow => {
-                let freq = 480.0 + 280.0 * (PI * u).sin() + 35.0 * (TAU * 16.0 * t).sin();
-                phase += TAU * freq / SR;
-                phase.sin() + 0.22 * (2.0 * phase).sin()
+            Sound::Chirp | Sound::Nuzzle | Sound::Poke | Sound::Protest => {
+                // Softer, shorter vibrato; a little upper harmonic at the crest.
+                let arch = (PI * u).sin();
+                let hz = 365.0 + 184.0 * arch + 13.0 * (TAU * 9.0 * t).sin();
+                phase += TAU * hz / SR;
+                phase.sin() + 0.18 * arch * (2.0 * phase).sin()
             }
             Sound::Yawn => {
-                let freq = 300.0 - 120.0 * u;
-                phase += TAU * freq / SR;
-                phase.sin() * 0.9
+                phase += TAU * (265.0 - 105.0 * u) / SR;
+                phase.sin() * 0.80 + 0.23 * lowpass
             }
-            Sound::Hiss => (noise - lowpass) * 0.9,
-            Sound::Scratch => {
-                let gate = (TAU * 28.0 * t).sin().max(0.0).powi(3);
-                (noise - lowpass) * gate
+            Sound::Huff => lowpass * (1.0 - u),
+            Sound::Pat => {
+                // Two soft paw contacts, with less energy on the second one.
+                let gate = (TAU * 13.0 * t).sin().max(0.0).powi(2);
+                lowpass * gate
             }
             Sound::Land => {
-                let freq = 130.0 - 60.0 * u;
-                phase += TAU * freq / SR;
-                phase.sin() * 0.9 + noise * 0.08
+                phase += TAU * (175.0 - 87.0 * u) / SR;
+                phase.sin() * 0.84 + 0.35 * lowpass * (1.0 - u)
             }
-            Sound::Fling => (noise - lowpass) * 0.85,
+            Sound::Fling => lowpass * (PI * u).sin(),
             Sound::Sleep => {
-                let freq = 180.0 - 35.0 * u;
-                phase += TAU * freq / SR;
-                let pulse = (TAU * 1.6 * t - PI * 0.5).sin().max(0.0).powi(3);
-                phase.sin() * pulse
+                phase += TAU * (182.0 - 40.0 * u) / SR;
+                let pulse = (PI * u).sin().powi(2);
+                (phase.sin() * 0.82 + lowpass * 0.34) * pulse
             }
             Sound::Speak => {
-                let freq = 600.0 + 180.0 * (PI * u).sin();
-                phase += TAU * freq / SR;
-                phase.sin() * 0.9
+                phase += TAU * (430.0 - 160.0 * u) / SR;
+                phase.sin() * 0.85
             }
         };
+        out.push(sample * envelope * gain);
+    }
 
-        out.push(sample * envelope * 0.3);
+    if sound.is_touch_voice() {
+        return shape_touch(&out, &synth(Sound::Huff), sound);
     }
 
     out
+}
+
+/// Playback edits of the existing chirp and soft huff. The two sources
+/// keep their own timing: breath starts ahead of the voiced response and
+/// remains audible after the mouth closes. No additional oscillator.
+fn shape_touch(chirp: &[f32], huff: &[f32], sound: Sound) -> Vec<f32> {
+    // The control points are source playback rates, not pitches. They are
+    // intentionally uneven so the voice catches a little as the animal exhales.
+    let (rates, breath, level): (&[f32], f32, f32) = match sound {
+        Sound::Nuzzle => (
+            &[
+                0.88, 0.65, 0.51, 0.54, 0.48, 0.42, 0.57, 0.59, 0.46, 0.48, 0.44, 0.39,
+            ],
+            0.19,
+            1.05,
+        ),
+        Sound::Poke => (
+            &[1.19, 1.44, 1.26, 1.08, 1.04, 1.31, 1.53, 1.39, 1.16],
+            0.24,
+            0.96,
+        ),
+        _ => (
+            &[1.48, 1.19, 0.87, 0.75, 0.91, 0.76, 0.63, 0.69],
+            0.38,
+            0.88,
+        ),
+    };
+    let read_at = |samples: &[f32], u: f32| {
+        let pos = u.clamp(0.0, 1.0) * (samples.len() - 1) as f32;
+        let index = pos as usize;
+        let a = samples[index];
+        let b = samples[(index + 1).min(samples.len() - 1)];
+        a + (b - a) * pos.fract()
+    };
+    // Integrate the linear interpolation exactly, so lowering the last
+    // pitch still lands on the natural end of the original call.
+    let avg_rate = rates
+        .windows(2)
+        .map(|pair| (pair[0] + pair[1]) * 0.5)
+        .sum::<f32>()
+        / (rates.len() - 1) as f32;
+    let len = (chirp.len() as f32 / avg_rate).round() as usize;
+    let mut pcm = Vec::with_capacity(len);
+    let mut position = 0.0;
+    let mut smooth = 0.0;
+    let mut throat = 0.0;
+    for i in 0..len {
+        let u = i as f32 / (len - 1) as f32;
+        let p = u * (rates.len() - 1) as f32;
+        let a = p as usize;
+        let rate = rates[a] + p.fract() * (rates[(a + 1).min(rates.len() - 1)] - rates[a]);
+        let air = read_at(huff, u);
+        let tone = read_at(chirp, position);
+        position += rate / chirp.len() as f32;
+        let pressure = match sound {
+            Sound::Nuzzle => 1.0 - 0.74 * (1.0 - (u - 0.44).abs() / 0.12).max(0.0),
+            Sound::Poke => 1.0 - 0.43 * u,
+            _ => 0.95 - 0.58 * u,
+        };
+        // Soft saturation makes the middle of the call fuller, and the
+        // low-pass takes the edge off both the breath and the original chirp.
+        let voiced = (tone * 14.0).tanh() * 0.145 * pressure;
+        let input = voiced + air * breath;
+        smooth += 0.28 * (input - smooth);
+        throat += 0.12 * (smooth - throat);
+        let fade = (i.min(len - 1 - i) as f32 / (0.006 * SR)).min(1.0);
+        pcm.push((0.63 * smooth + 0.37 * throat) * level * fade);
+    }
+    pcm
 }
 
 fn next_noise(state: &mut u32) -> f32 {
@@ -463,54 +314,113 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_pet_sound_is_finite_and_non_silent() {
-        for pet in [
-            PetKind::GumBot,
-            PetKind::Mimic,
-            PetKind::LastTick,
-            PetKind::MintDango,
-        ] {
-            for sound in [
-                Sound::Grab,
-                Sound::Meow,
-                Sound::Yawn,
-                Sound::Hiss,
-                Sound::Scratch,
-                Sound::Land,
-                Sound::Fling,
-                Sound::Sleep,
-                Sound::Speak,
-            ] {
-                let samples = synth(sound, pet);
-                assert!(!samples.is_empty(), "{pet:?}/{sound:?}");
-                assert!(samples.iter().all(|sample| sample.is_finite()));
-                assert!(
-                    samples.iter().any(|sample| sample.abs() > 0.001),
-                    "{pet:?}/{sound:?} is silent"
-                );
-            }
+    fn repeat_gate_keeps_the_action_and_suppresses_a_simultaneous_caption() {
+        let start = Instant::now();
+        let action = Some((Sound::Chirp, start));
+        assert!(can_play(None, Sound::Chirp, start));
+        assert!(!can_play(action, Sound::Speak, start));
+        assert!(!can_play(
+            action,
+            Sound::Chirp,
+            start + Duration::from_millis(80)
+        ));
+        assert!(can_play(
+            action,
+            Sound::Pat,
+            start + Duration::from_millis(100)
+        ));
+        assert!(can_play(
+            action,
+            Sound::Chirp,
+            start + Duration::from_millis(160)
+        ));
+        assert!(can_play(
+            action,
+            Sound::Speak,
+            start + Duration::from_millis(800)
+        ));
+    }
+
+    #[test]
+    fn touch_edits_have_distinct_timing_and_headroom() {
+        let nuzzle = prepare_samples(Sound::Nuzzle, 1.0);
+        let poke = prepare_samples(Sound::Poke, 1.0);
+        let protest = prepare_samples(Sound::Protest, 1.0);
+        assert!(nuzzle.len() > poke.len() * 2);
+        assert!(poke.len() < protest.len());
+        assert!(protest.len() < nuzzle.len());
+        let rms =
+            |data: &[f32]| (data.iter().map(|x| x * x).sum::<f32>() / data.len() as f32).sqrt();
+        for data in [&nuzzle, &poke, &protest] {
+            assert!((0.015..0.09).contains(&rms(data)));
+            assert!(data.iter().all(|x| x.abs() < 0.25));
+            assert_eq!(data[0], 0.0);
+            assert_eq!(data[data.len() - 1], 0.0);
         }
+        let background = Some((Sound::Speak, Instant::now()));
+        let now = Instant::now();
+        assert!(can_play(background, Sound::Nuzzle, now));
+        assert!(can_play(background, Sound::Poke, now));
+        assert!(!can_play(Some((Sound::Poke, now)), Sound::Protest, now));
+    }
+
+    #[test]
+    fn every_sound_is_finite_and_non_silent() {
+        for sound in [
+            Sound::Grab,
+            Sound::Nuzzle,
+            Sound::Poke,
+            Sound::Protest,
+            Sound::Chirp,
+            Sound::Yawn,
+            Sound::Huff,
+            Sound::Pat,
+            Sound::Land,
+            Sound::Fling,
+            Sound::Sleep,
+            Sound::Speak,
+        ] {
+            let samples = synth(sound);
+            assert!(!samples.is_empty(), "{sound:?}");
+            assert_eq!(samples.first(), Some(&0.0), "{sound:?} begins with a click");
+            assert_eq!(samples.last(), Some(&0.0), "{sound:?} ends with a click");
+            assert!(
+                samples.len() <= SAMPLE_RATE as usize / 2,
+                "{sound:?} lasts over 500 ms"
+            );
+            assert!(
+                samples.iter().all(|s| s.abs() <= 0.25),
+                "{sound:?} lacks headroom"
+            );
+            assert!(samples.iter().all(|sample| sample.is_finite()));
+            assert!(
+                samples.iter().any(|sample| sample.abs() > 0.001),
+                "{sound:?} is silent"
+            );
+        }
+    }
+
+    #[test]
+    fn background_voice_and_sleep_stay_below_tactile_feedback() {
+        let power = |sound| {
+            let pcm = synth(sound);
+            pcm.iter().map(|v| v * v).sum::<f32>() / pcm.len() as f32
+        };
+        assert!(power(Sound::Speak) < power(Sound::Pat));
+        assert!(power(Sound::Sleep) < power(Sound::Chirp));
     }
 
     #[test]
     fn playback_samples_are_clamped_for_extreme_volumes() {
         for volume in [-1.0, 0.0, 1.5, 8.0] {
-            let samples = prepare_samples(Sound::Meow, PetKind::Mimic, volume);
+            let samples = prepare_samples(Sound::Chirp, volume);
             assert!(samples.iter().all(|sample| sample.is_finite()));
             assert!(samples.iter().all(|sample| (-1.0..=1.0).contains(sample)));
         }
         assert!(
-            prepare_samples(Sound::Meow, PetKind::Mimic, 0.0)
+            prepare_samples(Sound::Chirp, 0.0)
                 .iter()
                 .all(|sample| *sample == 0.0)
-        );
-    }
-
-    #[test]
-    fn pets_have_distinct_voices() {
-        assert_ne!(
-            synth(Sound::Speak, PetKind::GumBot),
-            synth(Sound::Speak, PetKind::Mimic)
         );
     }
 }

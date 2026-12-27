@@ -4,7 +4,8 @@ use std::time::Duration;
 pub struct Clip {
     pub row: u32,
     pub frames: u32,
-    pub fps: f32,
+    fps: f32,
+    durations: &'static [f32],
     pub looping: bool,
 }
 
@@ -14,12 +15,37 @@ impl Clip {
             row,
             frames,
             fps,
+            durations: &[],
             looping,
         }
     }
 
-    fn frame_duration(self) -> f32 {
-        1.0 / self.fps.max(0.001)
+    pub const fn mirrored(self, row: u32) -> Self {
+        Self { row, ..self }
+    }
+
+    pub const fn repeating(mut self) -> Self {
+        self.looping = true;
+        self
+    }
+
+    /// Durations in seconds, for poses with uneven timing such as blinks.
+    pub const fn timed(row: u32, durations: &'static [f32], looping: bool) -> Self {
+        Self {
+            row,
+            frames: durations.len() as u32,
+            fps: 0.0,
+            durations,
+            looping,
+        }
+    }
+
+    fn frame_duration(self, frame: u32) -> f32 {
+        if self.durations.is_empty() {
+            1.0 / self.fps.max(0.001)
+        } else {
+            self.durations[frame as usize].max(0.001)
+        }
     }
 }
 
@@ -46,11 +72,11 @@ impl Animator {
 
     /// Advance the clip. Returns true when the displayed frame index changed.
     pub fn advance(&mut self, dt: f32) -> bool {
-        let frame_duration = self.clip.frame_duration();
         self.time += dt;
         let mut changed = false;
 
         loop {
+            let frame_duration = self.clip.frame_duration(self.frame);
             if self.time < frame_duration {
                 break;
             }
@@ -75,7 +101,7 @@ impl Animator {
     pub fn finished(&self) -> bool {
         !self.clip.looping
             && self.frame + 1 >= self.clip.frames
-            && self.time >= self.clip.frame_duration()
+            && self.time >= self.clip.frame_duration(self.frame)
     }
 
     /// How long until this animation would show a different frame. `None` when
@@ -84,7 +110,7 @@ impl Animator {
         if !self.clip.looping && self.frame + 1 >= self.clip.frames {
             return None;
         }
-        let remaining = (self.clip.frame_duration() - self.time).max(0.0);
+        let remaining = (self.clip.frame_duration(self.frame) - self.time).max(0.0);
         Some(Duration::from_secs_f32(remaining))
     }
 }
@@ -92,6 +118,23 @@ impl Animator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn variable_timing_carries_remainder_across_frames_and_loops() {
+        let mut anim = Animator::new(Clip::timed(0, &[0.5, 0.125, 0.25], true));
+        anim.advance(0.5625);
+        assert_eq!(anim.frame, 1);
+        assert_eq!(
+            anim.time_to_next_frame(),
+            Some(Duration::from_micros(62_500))
+        );
+        anim.advance(0.375);
+        assert_eq!(anim.frame, 0);
+        assert_eq!(
+            anim.time_to_next_frame(),
+            Some(Duration::from_micros(437_500))
+        );
+    }
 
     #[test]
     fn looping_clip_wraps() {

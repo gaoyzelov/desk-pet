@@ -1,15 +1,13 @@
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
 use muda::ContextMenu as _;
 use tray_icon::menu::{CheckMenuItem, Menu, MenuId, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
-use crate::assets::PetSheet;
-use crate::species::PetKind;
-
 #[derive(Copy, Clone, Debug)]
 pub struct TrayState {
     pub visible: bool,
-    pub scale: u32,
+    pub focus: bool,
+    pub auto_focus: bool,
     pub sound: bool,
     pub volume: u8,
     pub quiet: bool,
@@ -19,7 +17,7 @@ pub struct TrayState {
     pub perch: bool,
     pub env_aware: bool,
     pub autostart: bool,
-    pub pet: PetKind,
+    pub check_updates_on_start: bool,
     pub status: &'static str,
     pub playing: bool,
 }
@@ -28,8 +26,8 @@ pub struct TrayState {
 pub enum TrayAction {
     ToggleVisible,
     Play,
-    SetSize(u32),
-    SelectPet(PetKind),
+    ToggleFocus,
+    ToggleAutoFocus,
     ToggleSound,
     SetVolume(u8),
     ToggleQuiet,
@@ -39,6 +37,8 @@ pub enum TrayAction {
     TogglePerch,
     ToggleEnvAware,
     ToggleAutostart,
+    CheckUpdate,
+    ToggleStartupCheck,
     OpenConfigDir,
     About,
     Quit,
@@ -65,13 +65,8 @@ impl VisibleMenuItem {
 struct MenuParts {
     visible: VisibleMenuItem,
     play: CheckMenuItem,
-    size_small: CheckMenuItem,
-    size_medium: CheckMenuItem,
-    size_large: CheckMenuItem,
-    pet_gum: CheckMenuItem,
-    pet_mimic: CheckMenuItem,
-    pet_last_tick: CheckMenuItem,
-    pet_mint: CheckMenuItem,
+    focus: CheckMenuItem,
+    auto_focus: CheckMenuItem,
     sound: CheckMenuItem,
     volume_low: CheckMenuItem,
     volume_medium: CheckMenuItem,
@@ -82,6 +77,9 @@ struct MenuParts {
     mischief: CheckMenuItem,
     perch: CheckMenuItem,
     env: CheckMenuItem,
+    check_update: MenuItem,
+    startup_check: CheckMenuItem,
+    more: Submenu,
     autostart: CheckMenuItem,
     actions: Vec<(MenuId, TrayAction)>,
 }
@@ -95,14 +93,8 @@ impl MenuParts {
         } else {
             "逗它玩"
         });
-        self.size_small.set_checked(state.scale == 3);
-        self.size_medium.set_checked(state.scale == 4);
-        self.size_large.set_checked(state.scale == 5);
-        self.pet_gum.set_checked(state.pet == PetKind::GumBot);
-        self.pet_mimic.set_checked(state.pet == PetKind::Mimic);
-        self.pet_last_tick
-            .set_checked(state.pet == PetKind::LastTick);
-        self.pet_mint.set_checked(state.pet == PetKind::MintDango);
+        self.focus.set_checked(state.focus);
+        self.auto_focus.set_checked(state.auto_focus);
         self.sound.set_checked(state.sound);
         self.volume_low.set_checked(state.volume == 0);
         self.volume_medium.set_checked(state.volume == 1);
@@ -114,6 +106,7 @@ impl MenuParts {
         self.perch.set_checked(state.perch);
         self.env.set_checked(state.env_aware);
         self.autostart.set_checked(state.autostart);
+        self.startup_check.set_checked(state.check_updates_on_start);
     }
 }
 
@@ -135,7 +128,7 @@ impl Tray {
         let icon = TrayIconBuilder::new()
             .with_menu(Box::new(tray))
             .with_icon(icon)
-            .with_tooltip(tooltip_text(state.pet, state.status))
+            .with_tooltip(tooltip_text(state.status))
             .with_menu_on_left_click(true)
             .with_menu_on_right_click(true)
             .build()
@@ -160,18 +153,23 @@ impl Tray {
     pub fn set_state(&self, state: TrayState) {
         self.tray_menu.apply_state(state);
         self.context_menu.apply_state(state);
-        self.set_status(state.pet, state.status);
+        self.set_status(state.status);
     }
 
-    pub fn set_status(&self, pet: PetKind, status: &str) {
-        if let Err(err) = self.icon.set_tooltip(Some(tooltip_text(pet, status))) {
-            crate::logging::warn(&format!("failed to update tray tooltip: {err}"));
+    pub fn set_update_label(&self, label: &str, highlight: bool) {
+        for menu in [&self.tray_menu, &self.context_menu] {
+            menu.check_update.set_text(label);
+            menu.more.set_text(if highlight {
+                "更多 · 有新版本"
+            } else {
+                "更多"
+            });
         }
     }
 
-    pub fn set_icon(&self, icon: Icon) {
-        if let Err(err) = self.icon.set_icon(Some(icon)) {
-            crate::logging::warn(&format!("failed to update tray icon: {err}"));
+    pub fn set_status(&self, status: &str) {
+        if let Err(err) = self.icon.set_tooltip(Some(tooltip_text(status))) {
+            crate::logging::warn(&format!("failed to update tray tooltip: {err}"));
         }
     }
 
@@ -205,40 +203,10 @@ fn build_menu(state: TrayState, tray: bool) -> Result<(Menu, MenuParts)> {
     let play = CheckMenuItem::new("逗它玩", true, state.playing, None);
     actions.push((play.id().clone(), TrayAction::Play));
 
-    let size_small = CheckMenuItem::new("小 3x", true, state.scale == 3, None);
-    actions.push((size_small.id().clone(), TrayAction::SetSize(3)));
-    let size_medium = CheckMenuItem::new("中 4x", true, state.scale == 4, None);
-    actions.push((size_medium.id().clone(), TrayAction::SetSize(4)));
-    let size_large = CheckMenuItem::new("大 5x", true, state.scale == 5, None);
-    actions.push((size_large.id().clone(), TrayAction::SetSize(5)));
-    let size = Submenu::new("尺寸", true);
-    size.append(&size_small).context("menu size small item")?;
-    size.append(&size_medium).context("menu size medium item")?;
-    size.append(&size_large).context("menu size large item")?;
-
-    let pet_gum = CheckMenuItem::new("小电视", true, state.pet == PetKind::GumBot, None);
-    actions.push((pet_gum.id().clone(), TrayAction::SelectPet(PetKind::GumBot)));
-    let pet_mimic = CheckMenuItem::new("宝箱怪", true, state.pet == PetKind::Mimic, None);
-    actions.push((
-        pet_mimic.id().clone(),
-        TrayAction::SelectPet(PetKind::Mimic),
-    ));
-    let pet_last_tick = CheckMenuItem::new("黑猫", true, state.pet == PetKind::LastTick, None);
-    actions.push((
-        pet_last_tick.id().clone(),
-        TrayAction::SelectPet(PetKind::LastTick),
-    ));
-    let pet_mint = CheckMenuItem::new("薄荷团子", true, state.pet == PetKind::MintDango, None);
-    actions.push((
-        pet_mint.id().clone(),
-        TrayAction::SelectPet(PetKind::MintDango),
-    ));
-    let pet = Submenu::new("角色", true);
-    pet.append(&pet_mint).context("menu pet mint item")?;
-    pet.append(&pet_gum).context("menu pet gum item")?;
-    pet.append(&pet_mimic).context("menu pet mimic item")?;
-    pet.append(&pet_last_tick)
-        .context("menu pet last tick item")?;
+    let focus = CheckMenuItem::new("专注模式", true, state.focus, None);
+    actions.push((focus.id().clone(), TrayAction::ToggleFocus));
+    let auto_focus = CheckMenuItem::new("忙时自动专注", true, state.auto_focus, None);
+    actions.push((auto_focus.id().clone(), TrayAction::ToggleAutoFocus));
 
     let sound = CheckMenuItem::new("音效", true, state.sound, None);
     actions.push((sound.id().clone(), TrayAction::ToggleSound));
@@ -274,15 +242,18 @@ fn build_menu(state: TrayState, tray: bool) -> Result<(Menu, MenuParts)> {
 
     let open_config = MenuItem::new("打开配置目录", true, None);
     actions.push((open_config.id().clone(), TrayAction::OpenConfigDir));
+    let check_update = MenuItem::new("检查更新…", true, None);
+    actions.push((check_update.id().clone(), TrayAction::CheckUpdate));
+    let startup_check =
+        CheckMenuItem::new("启动时检查更新", true, state.check_updates_on_start, None);
+    actions.push((startup_check.id().clone(), TrayAction::ToggleStartupCheck));
     let about = MenuItem::new("关于", true, None);
     actions.push((about.id().clone(), TrayAction::About));
     let quit = MenuItem::new("退出", true, None);
     actions.push((quit.id().clone(), TrayAction::Quit));
 
-    let pet_group = Submenu::new("宠物", true);
-    pet_group.append(&pet).context("menu pet role item")?;
-    pet_group.append(&size).context("menu pet size item")?;
     let behavior = Submenu::new("行为", true);
+    behavior.append(&auto_focus).context("menu auto focus")?;
     behavior.append(&mischief).context("menu mischief item")?;
     behavior.append(&perch).context("menu perch item")?;
     behavior.append(&env).context("menu env item")?;
@@ -296,6 +267,10 @@ fn build_menu(state: TrayState, tray: bool) -> Result<(Menu, MenuParts)> {
         .append(&fullscreen)
         .context("menu fullscreen item")?;
     let more = Submenu::new("更多", true);
+    more.append(&check_update).context("check updates")?;
+    more.append(&startup_check).context("startup checks")?;
+    let update_separator = PredefinedMenuItem::separator();
+    more.append(&update_separator).context("update separator")?;
     more.append(&autostart).context("menu autostart item")?;
     more.append(&open_config).context("menu open config item")?;
     more.append(&about).context("menu about item")?;
@@ -308,7 +283,7 @@ fn build_menu(state: TrayState, tray: bool) -> Result<(Menu, MenuParts)> {
     menu.append(&play).context("menu play item")?;
     let separator = PredefinedMenuItem::separator();
     menu.append(&separator).context("menu separator")?;
-    menu.append(&pet_group).context("menu pet group")?;
+    menu.append(&focus).context("menu focus")?;
     menu.append(&behavior).context("menu behavior group")?;
     menu.append(&sound_group).context("menu sound group")?;
     menu.append(&window_group).context("menu window group")?;
@@ -322,13 +297,8 @@ fn build_menu(state: TrayState, tray: bool) -> Result<(Menu, MenuParts)> {
         MenuParts {
             visible,
             play,
-            size_small,
-            size_medium,
-            size_large,
-            pet_gum,
-            pet_mimic,
-            pet_last_tick,
-            pet_mint,
+            focus,
+            auto_focus,
             sound,
             volume_low,
             volume_medium,
@@ -340,105 +310,44 @@ fn build_menu(state: TrayState, tray: bool) -> Result<(Menu, MenuParts)> {
             perch,
             env,
             autostart,
+            check_update,
+            startup_check,
+            more,
             actions,
         },
     ))
 }
 
-fn tooltip_text(pet: PetKind, status: &str) -> String {
-    format!("DeskPet · {} · {status}", pet.label())
+fn tooltip_text(status: &str) -> String {
+    format!("DeskPet · 栗宝 · {status}")
 }
 
-pub fn icon_from_sheet(sheet: &PetSheet, row: u32, kind: PetKind) -> Result<Icon> {
-    let rgba = tray_icon_rgba(sheet, row, kind)?;
-    Icon::from_rgba(rgba, 64, 64).map_err(|err| anyhow!("invalid tray icon: {err:?}"))
-}
-
-fn tray_icon_rgba(sheet: &PetSheet, row: u32, kind: PetKind) -> Result<Vec<u8>> {
-    const SIZE: u32 = 64;
-    const MAX_PET: f32 = 46.0;
-    const OUTER: f32 = 30.0;
-    const INNER: f32 = 25.0;
-
-    // Mimic's global crop includes the long attack tongue; use a compact
-    // per-frame crop so the chest is readable at 16-32px in the tray.
-    let crop = if kind == PetKind::Mimic {
-        crate::assets::Rect {
-            x: 28,
-            y: 14,
-            width: 48,
-            height: 40,
-        }
-    } else {
-        sheet.crop
-    };
-    if row >= sheet.rows
-        || crop.width == 0
-        || crop.height == 0
-        || crop.x + crop.width > sheet.cell_width
-        || crop.y + crop.height > sheet.cell_height
-    {
-        anyhow::bail!("tray icon crop is outside the pet sheet");
-    }
-    let sx = crop.x;
-    let sy = crop.y + row * sheet.cell_height;
-    let frame = image::imageops::crop_imm(&sheet.rgba, sx, sy, crop.width, crop.height).to_image();
-    let scale = (MAX_PET / frame.width() as f32).min(MAX_PET / frame.height() as f32);
-    let pet_w = ((frame.width() as f32 * scale).round() as u32).max(1);
-    let pet_h = ((frame.height() as f32 * scale).round() as u32).max(1);
-    let pet = image::imageops::resize(&frame, pet_w, pet_h, image::imageops::FilterType::Nearest);
-
-    let mut rgba = vec![0u8; (SIZE * SIZE * 4) as usize];
-    let center = SIZE as f32 * 0.5;
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let dx = x as f32 + 0.5 - center;
-            let dy = y as f32 + 0.5 - center;
-            let distance = (dx * dx + dy * dy).sqrt();
-            if distance > OUTER {
-                continue;
-            }
-            let color = if distance >= INNER {
-                [28, 28, 30, 255]
-            } else {
-                [255, 232, 140, 255]
-            };
-            let i = ((y * SIZE + x) * 4) as usize;
-            rgba[i..i + 4].copy_from_slice(&color);
-        }
-    }
-
-    let offset_x = (SIZE - pet_w) / 2;
-    let offset_y = (SIZE - pet_h) / 2;
-    for y in 0..pet_h {
-        for x in 0..pet_w {
-            let src = pet.get_pixel(x, y);
-            let alpha = src[3] as u32;
-            if alpha == 0 {
-                continue;
-            }
-            let dst_x = offset_x + x;
-            let dst_y = offset_y + y;
-            let i = ((dst_y * SIZE + dst_x) * 4) as usize;
-            let inv = 255 - alpha;
-            for channel in 0..3 {
-                rgba[i + channel] =
-                    ((src[channel] as u32 * alpha + rgba[i + channel] as u32 * inv) / 255) as u8;
-            }
-            rgba[i + 3] = (alpha + rgba[i + 3] as u32 * inv / 255) as u8;
-        }
-    }
-
-    Ok(rgba)
+pub fn app_icon() -> Result<Icon> {
+    let image = image::load_from_memory(include_bytes!("../assets/tray.png"))
+        .context("decode tray icon")?
+        .into_rgba8();
+    let (width, height) = image.dimensions();
+    Icon::from_rgba(image.into_raw(), width, height).context("create tray icon")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    #[test]
+    fn tray_matches_the_32_pixel_windows_icon() {
+        let ico = include_bytes!("../assets/icon.ico");
+        let count = u16::from_le_bytes([ico[4], ico[5]]) as usize;
+        let (entries, _) = ico[6..6 + count * 16].as_chunks::<16>();
+        let entry = entries.iter().find(|e| e[..2] == [32, 32]).unwrap();
+        let length = u32::from_le_bytes(entry[8..12].try_into().unwrap()) as usize;
+        let offset = u32::from_le_bytes(entry[12..16].try_into().unwrap()) as usize;
+        assert_eq!(
+            &ico[offset..offset + length],
+            include_bytes!("../assets/tray.png")
+        );
+    }
 
     #[test]
-    fn rejects_out_of_bounds_tray_row() {
-        let sheet = crate::assets::load_pet(PetKind::GumBot).unwrap();
-        assert!(tray_icon_rgba(&sheet, sheet.rows, PetKind::GumBot).is_err());
+    fn embedded_tray_icon_loads_without_the_animation_atlas() {
+        super::app_icon().unwrap();
     }
 }

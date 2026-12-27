@@ -1,4 +1,4 @@
-﻿#ifndef AppVersion
+#ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
 
@@ -71,12 +71,12 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\DeskPet.exe"; WorkingDir: "{a
 
 [Run]
 Filename: "{app}\DeskPet.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+; The normal installer still lets the user choose. Only an explicitly
+; confirmed in-app upgrade should relaunch in silent mode.
+Filename: "{app}\DeskPet.exe"; WorkingDir: "{app}"; Flags: nowait runasoriginaluser; Check: IsDeskPetUpdate
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "desk-pet"; Flags: uninsdeletevalue
-
-[UninstallDelete]
-Type: filesandordirs; Name: "{app}"
 
 [Code]
 const
@@ -86,6 +86,11 @@ var
   TasksPage: TWizardPage;
   DesktopCheck: TNewCheckBox;
   AutostartCheck: TNewCheckBox;
+
+function IsDeskPetUpdate: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:DESKPETUPDATE|0}') = '1');
+end;
 
 function DesktopShortcutPath: String;
 begin

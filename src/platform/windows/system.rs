@@ -14,7 +14,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINF
 use windows::Win32::UI::WindowsAndMessaging::{
     GWL_STYLE, GetClassNameW, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowLongW,
     GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SM_CXSCREEN, SM_CYSCREEN,
-    SetCursorPos, WS_CAPTION, WS_MAXIMIZE,
+    WS_CAPTION, WS_MAXIMIZE,
 };
 
 #[derive(Copy, Clone, Debug)]
@@ -73,10 +73,6 @@ pub fn cursor_pos() -> Option<(i32, i32)> {
         GetCursorPos(&mut point).ok()?;
     }
     Some((point.x, point.y))
-}
-
-pub fn set_cursor_pos(x: i32, y: i32) -> bool {
-    unsafe { SetCursorPos(x, y).is_ok() }
 }
 
 pub fn dpi_at(x: i32, y: i32) -> u32 {

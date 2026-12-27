@@ -1,9 +1,9 @@
 [package]
 name = "desk-pet"
-version = "0.1.7"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.92"
-description = "DeskPet - a quirky animated desktop pet for Windows"
+description = "DeskPet - an animated red panda companion for Windows"
 authors = ["gaozelov"]
 repository = "https://github.com/gaoyzelov/desk-pet"
 homepage = "https://github.com/gaoyzelov/desk-pet"
@@ -23,11 +23,15 @@ anyhow = "1"
 cosmic-text = "0.19"
 directories = "6"
 fastrand = "2.5.0"
-image = { version = "0.25.10", default-features = false, features = ["png", "webp"] }
+image = { version = "0.25.10", default-features = false, features = ["png"] }
 muda = "0.22"
 raw-window-handle = "0.6"
+reqwest = { version = "0.12.28", default-features = false, features = ["blocking", "rustls-tls"] }
+ring = "0.17.14"
 rodio = { version = "0.23", features = ["tracing"] }
+semver = "1"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 toml = "1.2.3"
 tray-icon = "0.28"
 winit = "0.30.13"

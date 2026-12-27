@@ -1,18 +1,5 @@
 fn main() {
-    for sheet in [
-        "assets/pets/gumbot/sprites.png",
-        "assets/pets/mimic/sprites.png",
-        "assets/pets/lasttick64/sprites.png",
-    ] {
-        let path = std::path::Path::new(sheet);
-        if !path.exists() {
-            panic!(
-                "missing {sheet}: restore the asset from the repository, or run tools/prepare_assets.ps1 for the Gum Bot/Mimic sheets"
-            );
-        }
-        println!("cargo:rerun-if-changed={sheet}");
-    }
-
+    println!("cargo:rerun-if-changed=assets/sprites.png");
     println!("cargo:rerun-if-changed=assets/icon.ico");
 
     #[cfg(windows)]

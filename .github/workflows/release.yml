@@ -42,7 +42,7 @@ jobs:
           $cargo = Get-Content Cargo.toml -Raw
           $version = [regex]::Match($cargo, '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
           if (-not $version) { throw "could not read version from Cargo.toml" }
-          if ($tag -ne "v$version") { throw "tag $tag does not match Cargo.toml version $version" }
+          if ($tag -cne "v$version") { throw "tag $tag does not match Cargo.toml version $version" }
 
       - name: Format
         run: cargo fmt --all -- --check
@@ -88,10 +88,16 @@ jobs:
           $notesFile = "dist/release-notes.md"
           ($lines -join "`n") | Set-Content -Path $notesFile -Encoding utf8
 
-          gh release view $tag 2>$null | Out-Null
+          # The desktop client must never see a stable version without both assets.
+          # Keep already published tags intact instead of replacing a verified binary.
+          $draft = gh release view $tag --json isDraft --jq .isDraft 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --title "DeskPet v$version" --notes-file $notesFile
-            if ($LASTEXITCODE -ne 0) { throw "failed to create release $tag" }
+            gh release create $tag --draft --verify-tag --title "DeskPet v$version" --notes-file $notesFile
+            if ($LASTEXITCODE -ne 0) { throw "failed to create draft release $tag" }
+          } elseif ($draft -ne 'true') {
+            throw "release $tag is already public; publish a new version instead"
           }
           gh release upload $tag $setup $checksum --clobber
           if ($LASTEXITCODE -ne 0) { throw "failed to upload release assets" }
+          gh release edit $tag --draft=false
+          if ($LASTEXITCODE -ne 0) { throw "failed to publish release $tag" }

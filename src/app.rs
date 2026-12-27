@@ -7,6 +7,7 @@ use crate::{App, AppEvent};
 
 use crate::audio::{Audio, Sound};
 use crate::bubble::{BubbleBank, BubbleImage, BubbleKind};
+use crate::clips;
 use crate::config::{self, Config};
 use crate::effect::{SpriteEffect, apply_effect};
 use crate::environment::{EnvSignal, Environment};
@@ -16,10 +17,9 @@ use crate::platform::windows::{
     LayeredWindow, autostart, hwnd_from_window, set_always_on_top, system,
 };
 use crate::render::CpuRenderer;
-use crate::species::PetKind;
 use crate::surface::Surface;
 use crate::tray::{self, Tray, TrayAction, TrayState};
-use crate::{PerchState, PrankKind, PrankState, assets, logging, single_instance};
+use crate::{PerchState, assets, logging, single_instance};
 use tray_icon::menu::{MenuEvent, MenuId};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
@@ -80,7 +80,27 @@ fn run_inner() -> Result<()> {
 
     event_loop.set_control_flow(ControlFlow::Wait);
     let mut app = App::default();
+    app.updates.attach(proxy);
     event_loop.run_app(&mut app)?;
+    // Inno Setup checks the very same single-instance mutex. Drain the
+    // event loop, finish saving state and release it before handing off.
+    if let Some(package) = app.updates.launch.take() {
+        drop(app);
+        drop(single_instance);
+        if let Err(err) = package.launch() {
+            // Inno Setup needs the mutex released first. If CreateProcess
+            // itself failed, recover the previous working instance.
+            let restored =
+                std::env::current_exe().and_then(|exe| std::process::Command::new(exe).spawn());
+            if restored.is_ok() {
+                show_about_box_text(&format!(
+                    "无法启动安装器，已重新打开原版 DeskPet。\n\n{err}"
+                ));
+            } else {
+                return Err(err.context("启动更新安装器失败，请从原快捷方式启动 DeskPet"));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -95,14 +115,8 @@ impl Default for App {
             active_bubble: None,
             bubble_until: None,
             audio: None,
-            sound_enabled: true,
             particles: Particles::new(),
             canvas: Vec::new(),
-            sheet: None,
-            sheets: std::collections::HashMap::new(),
-            bubbles: std::collections::HashMap::new(),
-            bubble_scale: 1.0,
-            pet_kind: PetKind::default(),
             last_zzz: Instant::now(),
             last_particles_active: false,
             sprite_size: (0, 0),
@@ -116,12 +130,9 @@ impl Default for App {
             config: Config::default(),
             tray: None,
             visible: true,
-            quiet: false,
-            always_on_top: true,
             autostart: false,
-            base_dpi: 0,
             current_dpi: 0,
-            current_physical_scale: 0,
+            focus: Default::default(),
             last_dpi_check: Instant::now(),
             last_save: Instant::now(),
             onboarding_pending: false,
@@ -129,7 +140,6 @@ impl Default for App {
             last_tray_status: None,
             play_until: None,
             play_cooldown_until: Instant::now(),
-            prank: None,
             prank_next_at: Instant::now()
                 + Duration::from_secs(if std::env::var_os("DESK_PET_FAST").is_some() {
                     10
@@ -147,6 +157,7 @@ impl Default for App {
             auto_hidden: false,
             last_fullscreen_check: Instant::now(),
             pending_tick: false,
+            updates: Default::default(),
         }
     }
 }
@@ -167,7 +178,6 @@ impl ApplicationHandler<AppEvent> for App {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested | WindowEvent::Destroyed => {
-                self.save_state();
                 event_loop.exit();
             }
             WindowEvent::MouseInput { state, button, .. } => {
@@ -176,7 +186,6 @@ impl ApplicationHandler<AppEvent> for App {
                         if !self.show_context_menu() {
                             logging::warn("tray context menu unavailable");
                             if confirm_exit_without_tray() {
-                                self.save_state();
                                 event_loop.exit();
                             }
                         }
@@ -195,6 +204,10 @@ impl ApplicationHandler<AppEvent> for App {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: AppEvent) {
         match event {
             AppEvent::Menu(event) => self.handle_menu(event_loop, event.id()),
+            AppEvent::Update(result) => {
+                self.updates.handle(result);
+                self.sync_update_menu(event_loop);
+            }
             AppEvent::Recall => self.recall_pet(),
         }
     }
@@ -229,45 +242,23 @@ impl ApplicationHandler<AppEvent> for App {
 
 impl App {
     fn start(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
-        let mut config = Config::load();
-        config.scale = config.scale.clamp(3, 5);
-        let pet_kind = config.pet;
-        let sheet = std::rc::Rc::new(assets::load_pet(pet_kind)?);
+        let config = Config::load();
+        let sheet = assets::load_pet()?;
 
         let work = match (config.last_x, config.last_y) {
-            (Some(x), Some(y)) => system::work_area_at(x, y),
+            (Some(x), Some(y)) => system::work_area_at(x, y.saturating_sub(1)),
             _ => system::primary_work_area(),
         };
         let current_dpi = system::dpi_at(work.center_x() as i32, work.bottom - 2);
-        let base_dpi = if config.base_dpi == 0 {
-            config.base_dpi = current_dpi;
-            config.save();
-            current_dpi
-        } else {
-            config.base_dpi
-        };
-        let physical_scale = effective_scale(config.scale, current_dpi, base_dpi);
-        let ui_scale = ui_scale(physical_scale);
-        let render_factor = pet_kind.render_factor();
-        let sprite_size = (
-            (sheet.crop.width as f32 * physical_scale as f32 * render_factor)
-                .round()
-                .max(1.0) as u32,
-            (sheet.crop.height as f32 * physical_scale as f32 * render_factor)
-                .round()
-                .max(1.0) as u32,
-        );
-
-        let bubble_bank = std::rc::Rc::new(
-            BubbleBank::render(pet_kind, ui_scale).context("render speech bubbles")?,
-        );
-        let window_width = sprite_size.0.max(bubble_bank.max_width + 24);
-        let window_height = sprite_size.1 + bubble_bank.max_height + 10;
-        let window_size = (window_width, window_height);
-        let sprite_offset = (
-            ((window_width - sprite_size.0) / 2) as i32,
-            (window_height - sprite_size.1) as i32,
-        );
+        let sprite_height = automatic_height(work, current_dpi);
+        let ui_scale = ui_scale(sprite_height);
+        let bubble_bank = BubbleBank::render(ui_scale).context("render speech bubbles")?;
+        let SpriteLayout {
+            sprite_size,
+            window_size,
+            sprite_offset,
+        } = sprite_layout(sheet.crop, sprite_height, &bubble_bank);
+        let (window_width, window_height) = window_size;
 
         let attributes = Window::default_attributes()
             .with_title("DeskPet")
@@ -293,51 +284,24 @@ impl App {
             set_always_on_top(hwnd, false)?;
         }
 
-        let tray_icon =
-            match tray::icon_from_sheet(&sheet, pet_kind.animations().idle.row, pet_kind) {
-                Ok(icon) => Some(icon),
-                Err(err) => {
-                    logging::error(&format!("failed to create tray icon: {err:#}"));
-                    None
-                }
-            };
-        let renderer = CpuRenderer::new(sprite_size.0, sprite_size.1, std::rc::Rc::clone(&sheet))?;
+        let tray_icon = match tray::app_icon() {
+            Ok(icon) => Some(icon),
+            Err(err) => {
+                logging::error(&format!("failed to create tray icon: {err:#}"));
+                None
+            }
+        };
+        let mut renderer = CpuRenderer::new(sprite_size.0, sprite_size.1, sheet)?;
 
         match autostart::repair_if_stale() {
             Ok(true) => logging::info("repaired stale autostart path"),
             Ok(false) => {}
             Err(err) => logging::error(&format!("failed to check autostart path: {err:#}")),
         }
-        let autostart_enabled = autostart::is_enabled();
         let audio = Audio::new();
-        let tray = tray_icon.and_then(|icon| {
-            let state = TrayState {
-                visible: true,
-                scale: config.scale,
-                sound: config.sound,
-                volume: config.volume,
-                quiet: config.quiet,
-                always_on_top: config.always_on_top,
-                hide_on_fullscreen: config.hide_on_fullscreen,
-                mischief: config.mischief,
-                perch: config.perch,
-                env_aware: config.env_aware,
-                autostart: autostart_enabled,
-                pet: pet_kind,
-                status: "摸鱼中",
-                playing: false,
-            };
-            match Tray::new(icon, state) {
-                Ok(tray) => Some(tray),
-                Err(err) => {
-                    logging::error(&format!("tray icon unavailable: {err:#}"));
-                    None
-                }
-            }
-        });
-
         let half_width = window_width as f32 * 0.5;
-        let mut pet = Pet::new(work, half_width, pet_kind);
+        let mut pet = Pet::new(work, half_width);
+        pet.set_sprite_height(sprite_size.1);
         if let Some(saved_x) = config.last_x {
             let (min_x, max_x) = pet::x_bounds(work, half_width);
             pet.x = (saved_x as f32).clamp(min_x, max_x);
@@ -368,17 +332,11 @@ impl App {
         self.layered = Some(layered);
         self.renderer = Some(renderer);
         self.pet = Some(pet);
-        self.bubble_bank = Some(std::rc::Rc::clone(&bubble_bank));
+        self.bubble_bank = Some(bubble_bank);
         self.active_bubble = None;
         self.bubble_until = None;
         self.audio = Some(audio);
         self.canvas = canvas;
-        self.sheets.insert(pet_kind, std::rc::Rc::clone(&sheet));
-        self.bubbles
-            .insert(pet_kind, std::rc::Rc::clone(&bubble_bank));
-        self.bubble_scale = ui_scale;
-        self.sheet = Some(sheet);
-        self.pet_kind = pet_kind;
         self.sprite_size = sprite_size;
         self.sprite_offset = sprite_offset;
         self.window_size = window_size;
@@ -386,16 +344,12 @@ impl App {
         self.last_render = Some((row, frame));
         self.last_position = Some(position);
         self.last_active_bubble = None;
+        self.focus.set_manual(config.focus);
+        self.environment.set_enabled(config.env_aware);
         self.config = config;
-        self.tray = tray;
         self.visible = true;
-        self.sound_enabled = self.config.sound;
-        self.quiet = self.config.quiet;
-        self.always_on_top = self.config.always_on_top;
-        self.autostart = autostart_enabled;
-        self.base_dpi = base_dpi;
+        self.autostart = autostart::is_enabled();
         self.current_dpi = current_dpi;
-        self.current_physical_scale = physical_scale;
         self.last_dpi_check = Instant::now();
         self.last_fullscreen_check = Instant::now()
             .checked_sub(Duration::from_secs(2))
@@ -403,18 +357,61 @@ impl App {
         self.particles.set_scale(ui_scale);
         self.onboarding_pending = !self.config.onboarded;
         self.bubble_hold_until = None;
-        self.last_tray_status = Some("摸鱼中");
+        self.last_tray_status = Some(self.pet_status());
+        self.tray = tray_icon.and_then(|icon| match Tray::new(icon, self.tray_state()) {
+            Ok(tray) => Some(tray),
+            Err(err) => {
+                logging::error(&format!("tray icon unavailable: {err:#}"));
+                None
+            }
+        });
+
         self.last_save = Instant::now();
         self.maybe_check_fullscreen();
         logging::info(&format!(
-            "started at scale {physical_scale}, dpi {current_dpi}, position ({:.0}, {:.0})",
+            "started at height {sprite_height}px, dpi {current_dpi}, position ({:.0}, {:.0})",
             start_position.0, start_position.1
         ));
+        if self.config.check_updates_on_start {
+            self.updates.request(false);
+            self.sync_update_menu(event_loop);
+        }
         Ok(())
     }
 
+    fn sync_update_menu(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(tray) = &self.tray {
+            tray.set_update_label(self.updates.label(), self.updates.has_release());
+        }
+        if self.updates.launch.is_some() {
+            event_loop.exit();
+        }
+    }
+
+    fn maybe_announce_update(&mut self, now: Instant) {
+        let Some(version) = self.updates.notice.as_deref() else {
+            return;
+        };
+        if self.config.notified_version.as_deref() == Some(version) {
+            self.updates.notice = None;
+            return;
+        }
+        if !self.config.check_updates_on_start
+            || self.active_bubble.is_some()
+            || self.play_active_at(now)
+            || self.pet.as_ref().is_none_or(|pet| !pet.is_idle())
+            || self.fullscreen_at_pet()
+        {
+            return;
+        }
+        if self.show_bubble(BubbleKind::Update, now) {
+            self.config.notified_version = self.updates.notice.take();
+            self.config.save();
+        }
+    }
+
     fn pointer_down(&mut self) {
-        self.cancel_prank(Instant::now());
+        self.cancel_prank();
         let Some((cx, cy)) = system::cursor_pos() else {
             return;
         };
@@ -425,20 +422,24 @@ impl App {
             return;
         }
 
-        let Some(pet) = self.pet.as_ref() else {
-            return;
-        };
-        let window_pos = window_position(pet.x, pet.y, self.window_size);
-        if cy - window_pos.1 < self.sprite_offset.1 {
-            return;
-        }
-        // The upper part of the sprite is the head: holding there pets the
-        // character, holding anywhere else still starts a drag.
-        let head = is_head_area(cy, window_pos.1, self.sprite_offset.1, self.sprite_size.1);
-
         let Some(pet) = self.pet.as_mut() else {
             return;
         };
+        let (wx, wy) = window_position(pet.x, pet.y, self.window_size);
+        let x = cx - wx - self.sprite_offset.0;
+        let y = cy - wy - self.sprite_offset.1;
+        if x < 0 || y < 0 || x >= self.sprite_size.0 as i32 || y >= self.sprite_size.1 as i32 {
+            return;
+        }
+        let head = clips::is_head(
+            pet.row(),
+            pet.frame(),
+            x as f32 / self.sprite_size.0 as f32,
+            y as f32 / self.sprite_size.1 as f32,
+        );
+
+        // The preceding idle interval must not count towards the new press.
+        self.last_tick = Instant::now();
         if !pet.on_pointer_down((cx as f32, cy as f32), head) {
             return;
         }
@@ -458,8 +459,10 @@ impl App {
             let _ = ReleaseCapture();
         }
         if moved {
+            self.last_dpi_check = Instant::now()
+                .checked_sub(Duration::from_secs(1))
+                .unwrap_or_else(Instant::now);
             self.save_state();
-            self.last_save = Instant::now();
         }
     }
 
@@ -478,10 +481,12 @@ impl App {
         };
 
         let window_pos = window_position(pet.x, pet.y, self.window_size);
-        let bubble_offset = (
-            ((self.window_size.0 - image.width) / 2) as i32,
-            (bank.max_height - image.height) as i32,
-        );
+        let Some(renderer) = self.renderer.as_ref() else {
+            return false;
+        };
+        let row = self.last_render.map_or_else(|| pet.row(), |(row, _)| row);
+        let bubble_offset =
+            renderer.bubble_origin(row, self.window_size.0, self.sprite_offset.1, image);
         bubble_alpha_hit(image, bubble_offset, window_pos, (cursor_x, cursor_y))
     }
 
@@ -497,10 +502,19 @@ impl App {
             return;
         }
 
-        self.maybe_adjust_dpi();
+        self.maybe_adjust_display();
         self.particles.update(dt);
-        let quiet = self.quiet;
         let now = Instant::now();
+        let system_idle = system::system_idle();
+        if self.focus.observe(
+            self.config.auto_focus,
+            Duration::from_secs_f32(dt),
+            system_idle,
+        ) {
+            self.focus_changed(now);
+        }
+        let focused = self.focus.active();
+        let quiet = self.config.quiet || focused;
         let playing = self.play_active_at(now);
         self.update_perch(now);
         let mut lost_release = false;
@@ -509,7 +523,15 @@ impl App {
                 return;
             };
 
-            let work = system::work_area_at(pet.x.round() as i32, pet.y.round() as i32);
+            let cursor = system::cursor_pos().map(|(x, y)| (x as f32, y as f32));
+            // The old pet position is still clamped to its original monitor.
+            // During a drag the captured pointer determines the destination.
+            let (x, y) = if pet.is_dragging() {
+                cursor.unwrap_or((pet.x, pet.y - 1.0))
+            } else {
+                (pet.x, pet.y - 1.0)
+            };
+            let work = system::work_area_at(x.round() as i32, y.round() as i32);
             let half_width = self.window_size.0 as f32 * 0.5;
             let surface = self
                 .perch
@@ -522,10 +544,15 @@ impl App {
                     )
                 })
                 .unwrap_or_else(|| Surface::desktop(work, half_width));
-            let cursor = system::cursor_pos().map(|(x, y)| (x as f32, y as f32));
-            let system_idle = system::system_idle().as_secs_f32();
-
-            pet.update(dt, work, surface, cursor, system_idle, playing);
+            pet.set_focused(focused && !playing, surface);
+            pet.update(
+                dt,
+                work,
+                surface,
+                cursor,
+                system_idle.as_secs_f32(),
+                playing,
+            );
 
             // Fallback for a lost mouse-up while dragging.
             if !left_button_down() && pet.is_dragging() {
@@ -547,7 +574,7 @@ impl App {
                 row,
                 position,
                 effect,
-                if quiet { None } else { requested_bubble },
+                requested_bubble,
                 requested_sound,
             )
         };
@@ -557,20 +584,15 @@ impl App {
                 tray.set_state(self.tray_state());
             }
         }
-        if self.prank.is_some() {
-            self.update_prank(now);
-        } else {
-            self.maybe_start_prank(now);
-        }
-        if self.perch.is_none() {
-            self.maybe_start_perch(now);
+        if !focused {
+            if bubble_request.is_none() {
+                self.maybe_start_prank(now, system_idle);
+            }
+            self.maybe_start_perch(now, system_idle);
         }
 
-        if !self.config.env_aware {
-            self.environment.set_enabled(false);
-        }
         let env_ready = self.config.env_aware
-            && !self.quiet
+            && !quiet
             && !self.prank_active()
             && !self.onboarding_pending
             && bubble_request.is_none()
@@ -580,34 +602,36 @@ impl App {
                     && !pet.is_airborne()
                     && !pet.is_dead()
                     && !pet.is_sleeping()
-                    && !pet.is_in_form()
+                    && !pet.is_acting()
             });
         let env_signal = if env_ready {
-            self.environment.update(now, system::system_idle())
+            self.environment.update(now, system_idle)
         } else {
             None
         };
         if lost_release {
             self.save_state();
-            self.last_save = Instant::now();
         }
 
-        if self.onboarding_pending {
+        if self.onboarding_pending && !focused {
             self.onboarding_pending = false;
             self.config.onboarded = true;
             self.config.save();
-            if !self.quiet && self.show_bubble(BubbleKind::Onboard, now) {
+            if self.show_bubble(BubbleKind::Onboard, now) {
                 self.bubble_hold_until = Some(now + Duration::from_secs(5));
             }
         }
 
         if let Some(sound) = sound_request {
-            if self.sound_enabled
+            if self.config.sound
+                && !focused
                 && let Some(audio) = self.audio.as_ref()
             {
-                audio.play(sound, self.volume_factor(), self.pet_kind);
+                audio.play(sound, self.volume_factor());
             }
-            self.spawn_particles_for_sound(sound);
+            if !focused {
+                self.spawn_particles_for_sound(sound);
+            }
         }
 
         let env_shown = if let Some(signal) = env_signal {
@@ -622,19 +646,22 @@ impl App {
             false
         };
 
-        if !env_shown && let Some(kind) = bubble_request {
-            let held = self
-                .bubble_hold_until
-                .map(|until| until > now)
-                .unwrap_or(false);
-            if !held {
-                let kind = self.night_aware_kind(kind);
-                self.show_bubble(kind, now);
+        if let Some(kind) = bubble_request {
+            let held = self.bubble_hold_until.is_some_and(|until| until > now);
+            if !quiet && !env_shown && (!held || kind.direct_touch()) {
+                self.show_bubble(self.night_aware_kind(kind), now);
+            } else if !focused && kind == BubbleKind::Pet {
+                // Keep the pat visible even when text is muted or the welcome bubble is pinned.
+                self.spawn_particles_for_bubble(kind);
             }
         }
 
+        if !quiet && !self.onboarding_pending && bubble_request.is_none() {
+            self.maybe_announce_update(now);
+        }
+
         let sleeping = self.pet.as_ref().map(Pet::is_sleeping).unwrap_or(false);
-        if sleeping {
+        if sleeping && !focused {
             if self.last_zzz.elapsed() >= Duration::from_millis(1100) {
                 let (cx, head, _) = self.particle_anchors();
                 self.particles
@@ -684,28 +711,23 @@ impl App {
             }
         }
 
-        if self.last_save.elapsed() >= SAVE_INTERVAL {
-            self.save_state();
-            self.last_save = Instant::now();
-        }
+        self.save_if_due();
         self.refresh_tray_status();
     }
 
     fn hidden_tick(&mut self) {
-        self.maybe_check_fullscreen();
-        self.maybe_adjust_dpi();
-        self.particles.clear();
-        self.active_bubble = None;
-        self.bubble_until = None;
-        self.bubble_hold_until = None;
-        self.play_until = None;
-        self.prank = None;
-        self.perch = None;
-
-        if self.last_save.elapsed() >= SAVE_INTERVAL {
-            self.save_state();
-            self.last_save = Instant::now();
+        // A real break can end an automatic session even when a fullscreen
+        // app has hidden the pet. Hidden time never earns a focus session.
+        if self.focus.observe(
+            self.config.auto_focus,
+            Duration::ZERO,
+            system::system_idle(),
+        ) {
+            self.focus_changed(Instant::now());
         }
+        self.maybe_check_fullscreen();
+        self.maybe_adjust_display();
+        self.save_if_due();
         self.refresh_tray_status();
     }
 
@@ -713,22 +735,20 @@ impl App {
         if !self.visible || self.auto_hidden {
             return HIDDEN_TICK;
         }
-        if self.perch_active() {
-            return Duration::from_millis(50);
-        }
-        if self.play_active() || self.prank_active() {
+        if self.play_active() {
             return TICK;
         }
         if let Some(pet) = self.pet.as_ref()
             && (pet.is_dragging()
                 || pet.is_walking()
                 || pet.is_playing()
-                || pet.is_acting()
-                || pet.is_in_form()
                 || pet.is_airborne()
                 || !self.particles.is_empty())
         {
             return TICK;
+        }
+        if self.perch_active() {
+            return Duration::from_millis(50);
         }
         if let Some(pet) = self.pet.as_ref() {
             return pet.next_wake();
@@ -746,17 +766,15 @@ impl App {
         let sprite_size = self.sprite_size;
         let sprite_offset = self.sprite_offset;
         let window_size = self.window_size;
+        let Some(renderer) = self.renderer.as_mut() else {
+            return false;
+        };
         let bubble = self.active_bubble.and_then(|index| {
             let bank = self.bubble_bank.as_ref()?;
             let image = bank.images.get(index)?;
-            let x = ((window_size.0 - image.width) / 2) as i32;
-            let y = (bank.max_height - image.height) as i32;
-            Some((image, (x, y)))
+            let offset = renderer.bubble_origin(row, window_size.0, sprite_offset.1, image);
+            Some((image, offset))
         });
-
-        let Some(renderer) = self.renderer.as_ref() else {
-            return false;
-        };
         let Some(layered) = self.layered.as_mut() else {
             return false;
         };
@@ -800,20 +818,35 @@ impl App {
     fn tray_state(&self) -> TrayState {
         TrayState {
             visible: self.visible,
-            scale: self.config.scale,
-            sound: self.sound_enabled,
+            focus: self.focus.active(),
+            auto_focus: self.config.auto_focus,
+            sound: self.config.sound,
             volume: self.config.volume,
-            quiet: self.quiet,
-            always_on_top: self.always_on_top,
+            quiet: self.config.quiet,
+            always_on_top: self.config.always_on_top,
             hide_on_fullscreen: self.config.hide_on_fullscreen,
             mischief: self.config.mischief,
             perch: self.config.perch,
             env_aware: self.config.env_aware,
             autostart: self.autostart,
-            pet: self.pet_kind,
+            check_updates_on_start: self.config.check_updates_on_start,
             status: self.pet_status(),
             playing: self.play_active(),
         }
+    }
+
+    fn focus_changed(&mut self, now: Instant) {
+        if self.focus.active() {
+            self.pause_interactions(now);
+            self.last_render = None;
+        } else {
+            self.prank_next_at = now + Duration::from_secs(90);
+            self.next_perch_at = now + Duration::from_secs(60);
+        }
+        if let Some(tray) = self.tray.as_ref() {
+            tray.set_state(self.tray_state());
+        }
+        self.pending_tick = true;
     }
 
     fn play_active(&self) -> bool {
@@ -834,20 +867,22 @@ impl App {
         let Some(pet) = self.pet.as_ref() else {
             return "启动中";
         };
-        if pet.is_dragging() {
-            "被绑架中"
+        if pet.is_drag_moved() {
+            "被拎起来了"
         } else if pet.is_dead() {
             "装死中"
         } else if pet.is_airborne() {
             "飞行中"
         } else if self.play_active() {
             "陪玩中"
+        } else if self.focus.active() {
+            "专注陪伴中"
         } else if self.prank_active() {
-            "捣蛋中"
+            "去打招呼"
+        } else if pet.is_flattened() {
+            "趴成饼了"
         } else if pet.is_acting() {
-            "整活中"
-        } else if pet.is_in_form() {
-            "变身中"
+            "挥爪中"
         } else if self.perch_active() || pet.is_leaping() {
             "爬窗中"
         } else if pet.is_sleeping() {
@@ -866,7 +901,7 @@ impl App {
         }
         self.last_tray_status = Some(status);
         if let Some(tray) = self.tray.as_ref() {
-            tray.set_status(self.pet_kind, status);
+            tray.set_status(status);
         }
     }
 
@@ -893,9 +928,7 @@ impl App {
                     self.auto_hidden = self.fullscreen_now();
                     self.last_fullscreen_check = Instant::now();
                 } else {
-                    self.play_until = None;
-                    self.prank = None;
-                    self.perch = None;
+                    self.pause_interactions(Instant::now());
                     self.auto_hidden = false;
                 }
                 let show = self.visible && !self.auto_hidden;
@@ -920,72 +953,62 @@ impl App {
                     self.bubble_until = None;
                     self.bubble_hold_until = None;
                 }
-                self.save_state();
-                self.last_save = Instant::now();
-            }
-            TrayAction::SetSize(scale) => {
-                if scale != self.config.scale {
-                    let physical = effective_scale(scale, self.current_dpi, self.base_dpi);
-                    match self.apply_physical_scale(physical) {
-                        Ok(()) => {
-                            self.config.scale = scale;
-                            self.config.save();
-                        }
-                        Err(err) => logging::error(&format!("failed to resize pet: {err:#}")),
-                    }
-                }
-            }
-            TrayAction::SelectPet(kind) => {
-                if kind != self.pet_kind {
-                    match self.apply_pet_kind(kind) {
-                        Ok(()) => {
-                            self.config.pet = kind;
-                            self.config.save();
-                            logging::info(&format!("switched pet to {}", kind.label()));
-                        }
-                        Err(err) => logging::error(&format!("failed to switch pet: {err:#}")),
-                    }
-                }
             }
             TrayAction::ToggleSound => {
-                self.sound_enabled = !self.sound_enabled;
-                self.config.sound = self.sound_enabled;
+                self.config.sound = !self.config.sound;
                 self.config.save();
-                if self.sound_enabled
+                if self.config.sound
+                    && !self.focus.active()
                     && let Some(audio) = self.audio.as_ref()
                 {
-                    audio.play(Sound::Speak, self.volume_factor(), self.pet_kind);
+                    audio.play(Sound::Speak, self.volume_factor());
                 }
             }
             TrayAction::SetVolume(volume) => {
                 if volume != self.config.volume {
                     self.config.volume = volume;
                     self.config.save();
-                    if self.sound_enabled
+                    if self.config.sound
+                        && !self.focus.active()
                         && let Some(audio) = self.audio.as_ref()
                     {
-                        audio.play(Sound::Speak, self.volume_factor(), self.pet_kind);
+                        audio.play(Sound::Speak, self.volume_factor());
                     }
                 }
             }
+            TrayAction::ToggleFocus => {
+                self.config.focus = !self.focus.active();
+                self.focus.set_manual(self.config.focus);
+                self.focus_changed(Instant::now());
+                self.config.save();
+            }
+            TrayAction::ToggleAutoFocus => {
+                self.config.auto_focus = !self.config.auto_focus;
+                if self
+                    .focus
+                    .observe(self.config.auto_focus, Duration::ZERO, Duration::ZERO)
+                {
+                    self.focus_changed(Instant::now());
+                }
+                self.config.save();
+            }
             TrayAction::ToggleQuiet => {
-                self.quiet = !self.quiet;
-                self.config.quiet = self.quiet;
-                if self.quiet {
+                self.config.quiet = !self.config.quiet;
+                if self.config.quiet {
                     self.active_bubble = None;
                     self.bubble_until = None;
+                    self.bubble_hold_until = None;
                 }
                 self.config.save();
             }
             TrayAction::ToggleAlwaysOnTop => {
-                let next = !self.always_on_top;
+                let next = !self.config.always_on_top;
                 let Some(layered) = self.layered.as_ref() else {
                     logging::error("cannot toggle always-on-top: window unavailable");
                     return;
                 };
                 match set_always_on_top(layered.hwnd(), next) {
                     Ok(()) => {
-                        self.always_on_top = next;
                         self.config.always_on_top = next;
                         self.config.save();
                     }
@@ -1011,7 +1034,7 @@ impl App {
             TrayAction::ToggleMischief => {
                 self.config.mischief = !self.config.mischief;
                 if !self.config.mischief {
-                    self.cancel_prank(Instant::now());
+                    self.cancel_prank();
                 }
                 self.config.save();
             }
@@ -1050,10 +1073,20 @@ impl App {
                     Err(err) => logging::warn(&format!("failed to open config dir: {err:#}")),
                 }
             }
+            TrayAction::CheckUpdate => {
+                self.updates.request(true);
+                self.sync_update_menu(event_loop);
+            }
+            TrayAction::ToggleStartupCheck => {
+                self.config.check_updates_on_start = !self.config.check_updates_on_start;
+                if !self.config.check_updates_on_start {
+                    self.updates.notice = None;
+                }
+                self.config.save();
+            }
             TrayAction::About => self.show_about_box(),
             TrayAction::Play => self.toggle_play(),
             TrayAction::Quit => {
-                self.save_state();
                 event_loop.exit();
                 return;
             }
@@ -1089,7 +1122,7 @@ impl App {
         self.bubble_until = None;
         self.bubble_hold_until = None;
         self.play_until = None;
-        self.prank = None;
+        self.cancel_prank();
         self.perch = None;
         self.last_tick = Instant::now();
         self.last_dpi_check = Instant::now()
@@ -1100,7 +1133,6 @@ impl App {
         self.last_active_bubble = None;
         self.last_particles_active = false;
         self.save_state();
-        self.last_save = Instant::now();
         if let Some(tray) = self.tray.as_ref() {
             tray.set_state(self.tray_state());
         }
@@ -1109,9 +1141,10 @@ impl App {
     }
 
     fn fullscreen_now(&self) -> bool {
-        if !self.config.hide_on_fullscreen {
-            return false;
-        }
+        self.config.hide_on_fullscreen && self.fullscreen_at_pet()
+    }
+
+    fn fullscreen_at_pet(&self) -> bool {
         let Some(pet) = self.pet.as_ref() else {
             return false;
         };
@@ -1123,6 +1156,18 @@ impl App {
             (pet.y - 2.0).round() as i32,
             layered.hwnd().0 as isize,
         )
+    }
+
+    fn pause_interactions(&mut self, now: Instant) {
+        self.play_until = None;
+        self.cancel_prank();
+        if self.perch.is_some() {
+            self.detach_perch(now);
+        }
+        self.particles.clear();
+        self.active_bubble = None;
+        self.bubble_until = None;
+        self.bubble_hold_until = None;
     }
 
     /// Hide the pet without touching the user's own show/hide preference, so a
@@ -1137,13 +1182,7 @@ impl App {
             if let Some(layered) = self.layered.as_mut() {
                 layered.hide();
             }
-            self.play_until = None;
-            self.prank = None;
-            self.perch = None;
-            self.particles.clear();
-            self.active_bubble = None;
-            self.bubble_until = None;
-            self.bubble_hold_until = None;
+            self.pause_interactions(Instant::now());
             logging::info("pet hidden while a fullscreen app is in the foreground");
         } else {
             if self.visible
@@ -1175,118 +1214,67 @@ impl App {
         if !self.visible {
             return;
         }
-        if !self.config.hide_on_fullscreen {
-            if self.auto_hidden {
-                self.set_auto_hidden(false);
-            }
-            return;
-        }
         // Do not yank the pet away from the mouse mid-drag.
         if self.pet.as_ref().is_some_and(Pet::is_dragging) {
             return;
         }
 
-        let fullscreen = self.fullscreen_now();
-        if fullscreen && self.visible && !self.auto_hidden {
-            self.set_auto_hidden(true);
-        } else if !fullscreen && self.auto_hidden {
-            self.set_auto_hidden(false);
-        }
+        self.set_auto_hidden(self.fullscreen_now());
     }
 
-    fn maybe_adjust_dpi(&mut self) {
-        if self.last_dpi_check.elapsed() < Duration::from_millis(1000) {
+    fn maybe_adjust_display(&mut self) {
+        if self.last_dpi_check.elapsed() < Duration::from_secs(1) {
             return;
         }
-        self.last_dpi_check = Instant::now();
-
         let Some(pet) = self.pet.as_ref() else {
             return;
         };
-        if pet.is_dragging() || pet.is_airborne() {
+        if pet.is_dragging() || pet.is_airborne() || pet.is_leaping() {
             return;
         }
-        let dpi = system::dpi_at(pet.x.round() as i32, pet.y.round() as i32);
-        if dpi == self.current_dpi {
-            return;
-        }
-
-        let physical = effective_scale(self.config.scale, dpi, self.base_dpi);
-        if physical == self.current_physical_scale {
-            self.current_dpi = dpi;
-            return;
-        }
-
-        let previous_dpi = self.current_dpi;
-        match self.apply_physical_scale(physical) {
-            Ok(()) => self.current_dpi = dpi,
-            Err(err) => {
-                self.current_dpi = previous_dpi;
-                logging::error(&format!("failed to adapt to DPI {dpi}: {err:#}"));
+        self.last_dpi_check = Instant::now();
+        // The pet position is its baseline. Probe just above it, inside this monitor.
+        let x = pet.x.round() as i32;
+        let y = pet.y.round() as i32 - 1;
+        let dpi = system::dpi_at(x, y);
+        let work = system::work_area_at(x, y);
+        let height = automatic_height(work, dpi);
+        if height != self.sprite_size.1 {
+            if self.perch.is_some() {
+                self.detach_perch(Instant::now());
+                return;
+            }
+            if let Err(err) = self.resize_sprite(height) {
+                logging::error(&format!("failed to adapt to display: {err:#}"));
+                return;
             }
         }
+        self.current_dpi = dpi;
     }
 
-    fn apply_physical_scale(&mut self, scale: u32) -> Result<()> {
-        self.rebuild_layout(self.pet_kind, scale)
-    }
-
-    fn apply_pet_kind(&mut self, kind: PetKind) -> Result<()> {
-        let scale = self.current_physical_scale.max(1);
-        self.rebuild_layout(kind, scale)
-    }
-
-    fn rebuild_layout(&mut self, kind: PetKind, scale: u32) -> Result<()> {
+    fn resize_sprite(&mut self, height: u32) -> Result<()> {
         if self.window.is_none() || self.layered.is_none() {
             bail!("pet window is not ready");
         }
-        self.perch = None;
-        let scale = scale.clamp(1, 10);
-        let ui_scale = ui_scale(scale);
-        if (self.bubble_scale - ui_scale).abs() > 0.001 {
-            self.bubbles.clear();
-            self.bubble_scale = ui_scale;
-        }
-        let same_kind = kind == self.pet_kind;
-        let sheet = if let Some(sheet) = self.sheets.get(&kind) {
-            std::rc::Rc::clone(sheet)
+        let ui_scale = ui_scale(height);
+        let renderer = self.renderer.as_mut().context("missing sprite renderer")?;
+        let bank = self
+            .bubble_bank
+            .as_ref()
+            .context("missing speech bubbles")?;
+        let replacement = if (bank.font_scale - ui_scale).abs() > 0.001 {
+            Some(BubbleBank::render(ui_scale).context("render speech bubbles")?)
         } else {
-            let sheet = std::rc::Rc::new(assets::load_pet(kind)?);
-            self.sheets.insert(kind, std::rc::Rc::clone(&sheet));
-            sheet
+            None
         };
-        let new_bank = if let Some(bank) = self.bubbles.get(&kind)
-            && (bank.font_scale - ui_scale).abs() < 0.001
-        {
-            std::rc::Rc::clone(bank)
-        } else {
-            let bank = std::rc::Rc::new(
-                BubbleBank::render(kind, ui_scale).context("render speech bubbles")?,
-            );
-            self.bubbles.insert(kind, std::rc::Rc::clone(&bank));
-            bank
-        };
-        let (bank_width, bank_height) = (new_bank.max_width, new_bank.max_height);
+        let bank = replacement.as_ref().unwrap_or(bank);
 
-        let render_factor = kind.render_factor();
-        let sprite_size = (
-            (sheet.crop.width as f32 * scale as f32 * render_factor)
-                .round()
-                .max(1.0) as u32,
-            (sheet.crop.height as f32 * scale as f32 * render_factor)
-                .round()
-                .max(1.0) as u32,
-        );
-        let window_width = sprite_size.0.max(bank_width + 24);
-        let window_height = sprite_size.1 + bank_height + 10;
-        let window_size = (window_width, window_height);
-        let sprite_offset = (
-            ((window_width - sprite_size.0) / 2) as i32,
-            (window_height - sprite_size.1) as i32,
-        );
-
-        // Build the new renderer first: if this fails, the old layout is untouched.
-        let renderer = CpuRenderer::new(sprite_size.0, sprite_size.1, std::rc::Rc::clone(&sheet))?;
+        let SpriteLayout {
+            sprite_size,
+            window_size,
+            sprite_offset,
+        } = sprite_layout(renderer.crop(), height, bank);
+        let (window_width, window_height) = window_size;
 
         if let Some(layered) = self.layered.as_mut() {
             // LayeredWindow::resize leaves the previous DIB in place on failure.
@@ -1296,38 +1284,21 @@ impl App {
             let _ = window.request_inner_size(PhysicalSize::new(window_width, window_height));
         }
 
-        self.renderer = Some(renderer);
-        self.sheet = Some(std::rc::Rc::clone(&sheet));
-        self.bubble_bank = Some(std::rc::Rc::clone(&new_bank));
+        renderer.resize(sprite_size.0, sprite_size.1);
+        if let Some(bank) = replacement {
+            self.bubble_bank = Some(bank);
+        }
         self.sprite_size = sprite_size;
         self.sprite_offset = sprite_offset;
         self.window_size = window_size;
-        self.current_physical_scale = scale;
-        self.pet_kind = kind;
         self.particles.set_scale(ui_scale);
         self.particles.clear();
-
-        if !same_kind {
-            if let Some(pet) = self.pet.as_mut() {
-                pet.set_profile(kind);
-            }
-            self.active_bubble = None;
-            self.bubble_until = None;
-            self.bubble_hold_until = None;
-            if let Some(tray) = self.tray.as_ref() {
-                match tray::icon_from_sheet(&sheet, kind.animations().idle.row, kind) {
-                    Ok(icon) => tray.set_icon(icon),
-                    Err(err) => {
-                        logging::warn(&format!("failed to update tray icon: {err:#}"));
-                    }
-                }
-            }
-        }
 
         if let Some(pet) = self.pet.as_mut() {
             let half = window_width as f32 * 0.5;
             pet.set_half_width(half);
-            let work = system::work_area_at(pet.x.round() as i32, pet.y.round() as i32);
+            pet.set_sprite_height(sprite_size.1);
+            let work = system::work_area_at(pet.x.round() as i32, pet.y.round() as i32 - 1);
             let (min_x, max_x) = pet::x_bounds(work, half);
             pet.x = pet.x.clamp(min_x, max_x);
             pet.y = work.bottom as f32;
@@ -1338,7 +1309,7 @@ impl App {
         self.last_active_bubble = None;
         self.last_particles_active = false;
 
-        let (frame, row, position) = {
+        let (frame, row, position, effect) = {
             let Some(pet) = self.pet.as_ref() else {
                 return Ok(());
             };
@@ -1346,9 +1317,11 @@ impl App {
                 pet.frame(),
                 pet.row(),
                 window_position(pet.x, pet.y, window_size),
+                pet.effect(),
             )
         };
-        if self.render_pixels(frame, row, position, SpriteEffect::default()) {
+        if self.render_pixels(frame, row, position, effect) {
+            self.last_effect = effect;
             self.last_render = Some((row, frame));
             self.last_position = Some(position);
             self.last_active_bubble = self.active_bubble;
@@ -1361,7 +1334,7 @@ impl App {
         if (0..5).contains(&hour)
             && matches!(
                 kind,
-                BubbleKind::Moonwalk | BubbleKind::Idle | BubbleKind::Cheeky | BubbleKind::Flirty
+                BubbleKind::Walk | BubbleKind::Idle | BubbleKind::Cheeky | BubbleKind::Flirty
             )
             && fastrand::f32() < 0.35
         {
@@ -1389,7 +1362,7 @@ impl App {
             }
             self.play_until = Some(now + PLAY_DURATION);
             self.play_cooldown_until = now + PLAY_DURATION + PLAY_COOLDOWN;
-            self.prank = None;
+            self.cancel_prank();
             if self.perch.is_some() {
                 self.detach_perch(now);
             }
@@ -1406,21 +1379,22 @@ impl App {
     }
 
     fn prank_active(&self) -> bool {
-        self.prank.is_some()
+        self.pet.as_ref().is_some_and(Pet::is_greeting)
     }
 
-    fn cancel_prank(&mut self, now: Instant) {
-        if self.prank.take().is_some() {
-            self.prank_next_at = now + Duration::from_secs(240);
-            logging::info("mischief prank cancelled");
+    fn cancel_prank(&mut self) {
+        if let Some(pet) = self.pet.as_mut() {
+            pet.cancel_greeting();
         }
     }
 
-    fn maybe_start_prank(&mut self, now: Instant) {
+    fn maybe_start_prank(&mut self, now: Instant, system_idle: Duration) {
         if !self.config.mischief
+            || now < self.prank_next_at
+            || self.play_active_at(now)
+            || self.active_bubble.is_some()
             || self.auto_hidden
             || !self.visible
-            || self.prank.is_some()
             || self.perch.is_some()
         {
             return;
@@ -1430,19 +1404,19 @@ impl App {
         } else {
             90
         };
-        if now < self.prank_next_at || system::system_idle() < Duration::from_secs(prank_idle) {
+        if system_idle < Duration::from_secs(prank_idle) {
             return;
         }
         let Some((cursor_x, cursor_y)) = system::cursor_pos() else {
             return;
         };
-        let Some(pet) = self.pet.as_ref() else {
+        let Some(pet) = self.pet.as_mut() else {
             return;
         };
         if !pet.is_idle() {
             return;
         }
-        let work = system::work_area_at(pet.x.round() as i32, pet.y.round() as i32);
+        let work = system::work_area_at(pet.x.round() as i32, pet.y.round() as i32 - 1);
         if cursor_x < work.left
             || cursor_x > work.right
             || cursor_y < work.top
@@ -1450,109 +1424,13 @@ impl App {
         {
             return;
         }
-        let horizontal = (pet.x - cursor_x as f32).abs();
-        if horizontal > 600.0 {
+        if (pet.x - cursor_x as f32).abs() > 600.0 {
             return;
         }
-        let kind = if cursor_y >= work.bottom - 100 && horizontal <= 200.0 {
-            PrankKind::Sit
-        } else {
-            PrankKind::Tug
-        };
-        if let Some(pet) = self.pet.as_mut() {
-            pet.walk_toward(cursor_x as f32);
-        }
-        self.prank = Some(PrankState {
-            kind,
-            until: now + Duration::from_secs(4),
-            tug_at: now + Duration::from_millis(1400),
-            tug_left: 96.0,
-            commanded: None,
-        });
+        // Leave the cursor where the user parked it, even near a screen edge.
+        let gap = self.sprite_size.0 as f32 * 0.5 + 16.0;
+        pet.greet_cursor(cursor_x as f32, gap);
         self.prank_next_at = now + Duration::from_secs(240);
-        if self.sound_enabled
-            && let Some(audio) = self.audio.as_ref()
-        {
-            let sound = if kind == PrankKind::Tug {
-                Sound::Scratch
-            } else {
-                Sound::Speak
-            };
-            audio.play(sound, self.volume_factor(), self.pet_kind);
-        }
-        if !self.quiet {
-            self.show_bubble(BubbleKind::Prank, now);
-        }
-        logging::info("mischief prank started");
-    }
-
-    fn update_prank(&mut self, now: Instant) {
-        let Some(mut prank) = self.prank.take() else {
-            return;
-        };
-        let mut cancel = left_button_down() || system::system_idle() < Duration::from_secs(1);
-        if let Some(pet) = self.pet.as_ref() {
-            if pet.is_dragging()
-                || pet.is_playing()
-                || pet.is_sleeping()
-                || pet.is_acting()
-                || pet.is_in_form()
-            {
-                cancel = true;
-            }
-        } else {
-            cancel = true;
-        }
-
-        if cancel {
-            self.cancel_prank(now);
-            return;
-        }
-
-        if now >= prank.until {
-            self.prank_next_at = now + Duration::from_secs(240);
-            return;
-        }
-
-        if prank.kind == PrankKind::Tug && now >= prank.tug_at && prank.tug_left > 0.0 {
-            let Some((cursor_x, cursor_y)) = system::cursor_pos() else {
-                self.cancel_prank(now);
-                return;
-            };
-            if let Some((last_x, last_y)) = prank.commanded
-                && ((cursor_x - last_x).abs() > 4 || (cursor_y - last_y).abs() > 4)
-            {
-                self.cancel_prank(now);
-                return;
-            }
-
-            let Some(pet) = self.pet.as_ref() else {
-                self.cancel_prank(now);
-                return;
-            };
-            let work = system::work_area_at(pet.x.round() as i32, pet.y.round() as i32);
-            let target_x = pet.x.round() as i32;
-            let target_y = (work.bottom - 24).max(work.top);
-            let dx = target_x - cursor_x;
-            let dy = target_y - cursor_y;
-            let distance = ((dx * dx + dy * dy) as f32).sqrt();
-            let step = prank_tug_step(distance, prank.tug_left);
-            if step <= 0.0 {
-                prank.tug_left = 0.0;
-            } else {
-                let next_x = cursor_x + (dx as f32 / distance * step).round() as i32;
-                let next_y = cursor_y + (dy as f32 / distance * step).round() as i32;
-                if !system::set_cursor_pos(next_x, next_y) {
-                    self.cancel_prank(now);
-                    return;
-                }
-                prank.tug_left -= step;
-                prank.commanded = Some((next_x, next_y));
-                prank.tug_at = now + Duration::from_millis(50);
-            }
-        }
-
-        self.prank = Some(prank);
     }
 
     fn perch_active(&self) -> bool {
@@ -1566,28 +1444,25 @@ impl App {
 
     fn detach_perch(&mut self, now: Instant) {
         if let Some(pet) = self.pet.as_mut() {
-            let work = system::work_area_at(pet.x.round() as i32, pet.y.round() as i32);
+            let work = system::work_area_at(pet.x.round() as i32, pet.y.round() as i32 - 1);
             pet.detach_to_desktop(work);
         }
-        self.perch = None;
-        self.next_perch_at = now + Duration::from_secs(240);
+        self.clear_perch(now);
         logging::info("pet dropped from window perch");
     }
 
-    fn maybe_start_perch(&mut self, now: Instant) {
+    fn maybe_start_perch(&mut self, now: Instant, system_idle: Duration) {
         let half_width = self.window_size.0 as f32 * 0.5;
         if !self.config.perch
-            || self.auto_hidden
-            || !self.visible
             || self.perch.is_some()
             || self.prank_active()
             || self.play_active()
             || now < self.next_perch_at
-            || system::system_idle() > Duration::from_secs(60)
+            || system_idle > Duration::from_secs(60)
         {
             return;
         }
-        let Some(pet) = self.pet.as_ref() else {
+        let Some(pet) = self.pet.as_mut() else {
             return;
         };
         if !pet.is_idle() {
@@ -1631,9 +1506,7 @@ impl App {
             until: now + Duration::from_secs(12),
         });
         self.next_perch_at = now + Duration::from_secs(300);
-        if !self.quiet {
-            self.show_bubble(BubbleKind::Perch, now);
-        }
+        self.show_bubble(BubbleKind::Perch, now);
         logging::info("pet leaping onto a window perch");
     }
 
@@ -1641,7 +1514,7 @@ impl App {
         let Some(perch) = self.perch else {
             return;
         };
-        if !self.config.perch || !self.visible || self.auto_hidden {
+        if !self.config.perch {
             self.detach_perch(now);
             return;
         }
@@ -1707,27 +1580,30 @@ impl App {
     }
 
     fn show_bubble(&mut self, kind: BubbleKind, now: Instant) -> bool {
-        let index = {
-            let Some(bank) = self.bubble_bank.as_ref() else {
-                return false;
-            };
-            bank.random_for(kind)
+        if self.focus.active() || self.config.quiet {
+            return false;
+        }
+        let Some(bank) = self.bubble_bank.as_ref() else {
+            return false;
         };
-        let Some(index) = index else {
+        let Some(index) = bank.random_for(kind) else {
             return false;
         };
 
+        if kind.direct_touch() {
+            self.bubble_hold_until = None;
+        }
         self.active_bubble = Some(index);
-        self.bubble_until = Some(now + Duration::from_secs_f32(kind.duration_secs()));
+        self.bubble_until = Some(now + Duration::from_secs_f32(bank.lifetime(index)));
         self.spawn_particles_for_bubble(kind);
-        if self.sound_enabled
+        if self.config.sound
             && matches!(
                 kind,
-                BubbleKind::Moonwalk | BubbleKind::Night | BubbleKind::Onboard
+                BubbleKind::Walk | BubbleKind::Night | BubbleKind::Onboard
             )
             && let Some(audio) = self.audio.as_ref()
         {
-            audio.play(Sound::Speak, self.volume_factor(), self.pet_kind);
+            audio.play(Sound::Speak, self.volume_factor());
         }
         true
     }
@@ -1736,10 +1612,10 @@ impl App {
         let (cx, head, feet) = self.particle_anchors();
         match kind {
             BubbleKind::Flirty => self.particles.spawn_burst(ParticleKind::Heart, cx, head, 5),
-            BubbleKind::Cheeky | BubbleKind::Moonwalk | BubbleKind::Night | BubbleKind::Onboard => {
+            BubbleKind::Cheeky | BubbleKind::Walk | BubbleKind::Night | BubbleKind::Onboard => {
                 self.particles.spawn_burst(ParticleKind::Star, cx, head, 4);
             }
-            BubbleKind::Poke | BubbleKind::Idle => {
+            BubbleKind::Poke | BubbleKind::Guard | BubbleKind::Idle => {
                 self.particles.spawn_burst(ParticleKind::Star, cx, head, 2);
             }
             BubbleKind::Angry => self.particles.spawn_burst(ParticleKind::Anger, cx, head, 4),
@@ -1750,11 +1626,25 @@ impl App {
             BubbleKind::Dead => {
                 self.particles.spawn_burst(ParticleKind::Dust, cx, feet, 5);
             }
-            BubbleKind::Pet => self.particles.spawn_burst(ParticleKind::Heart, cx, head, 6),
+            BubbleKind::Pet => {
+                let face = if self
+                    .pet
+                    .as_ref()
+                    .is_some_and(|pet| pet.row() == clips::NUZZLE_RIGHT.row)
+                {
+                    0.62
+                } else {
+                    0.38
+                };
+                let ear = self.sprite_offset.0 as f32 + self.sprite_size.0 as f32 * face;
+                self.particles
+                    .spawn_burst(ParticleKind::Heart, ear, head, 3);
+            }
             BubbleKind::Play => self.particles.spawn_burst(ParticleKind::Star, cx, head, 3),
-            BubbleKind::Act | BubbleKind::Form | BubbleKind::Perch => {
+            BubbleKind::Act | BubbleKind::Flatten | BubbleKind::Perch => {
                 self.particles.spawn_burst(ParticleKind::Star, cx, head, 3);
             }
+            BubbleKind::Update => {}
             BubbleKind::Prank => self.particles.spawn_burst(ParticleKind::Star, cx, head, 3),
             BubbleKind::EnvCpu => self.particles.spawn_burst(ParticleKind::Anger, cx, head, 3),
             BubbleKind::EnvBattery => {
@@ -1784,14 +1674,30 @@ impl App {
         }
     }
 
+    fn position_changed(&self) -> bool {
+        self.pet.as_ref().is_some_and(|pet| {
+            !pet.is_dragging()
+                && (self.config.last_x != Some(pet.x.round() as i32)
+                    || self.config.last_y != Some(pet.y.round() as i32))
+        })
+    }
+
+    fn save_if_due(&mut self) {
+        if self.last_save.elapsed() < SAVE_INTERVAL {
+            return;
+        }
+        self.last_save = Instant::now();
+        if self.position_changed() {
+            self.save_state();
+        }
+    }
+
     fn save_state(&mut self) {
+        self.last_save = Instant::now();
         if let Some(pet) = self.pet.as_ref() {
             self.config.last_x = Some(pet.x.round() as i32);
             self.config.last_y = Some(pet.y.round() as i32);
         }
-        self.config.quiet = self.quiet;
-        self.config.sound = self.sound_enabled;
-        self.config.always_on_top = self.always_on_top;
         self.config.save();
     }
 
@@ -1956,16 +1862,10 @@ fn about_text() -> String {
     };
     format!(
         concat!(
-            "DeskPet {}
-
-",
-            "一台成精的小电视、一只宝箱怪，或一只倒着走的黑猫。
-
-",
-            "作者：{}
-",
-            "仓库：{}
-",
+            "DeskPet {}\n\n",
+            "栗宝，一只爱趴在窗口上晒太阳的小熊猫。\n\n",
+            "作者：{}\n",
+            "仓库：{}\n",
             "许可：{}"
         ),
         env!("CARGO_PKG_VERSION"),
@@ -1992,16 +1892,43 @@ fn confirm_exit_without_tray() -> bool {
     }
 }
 
-fn ui_scale(physical_scale: u32) -> f32 {
-    (physical_scale as f32 / 4.0).clamp(0.5, 2.5)
+struct SpriteLayout {
+    sprite_size: (u32, u32),
+    window_size: (u32, u32),
+    sprite_offset: (i32, i32),
 }
 
-/// True when the cursor is in the top 45% of the sprite, which is the petting
-/// area. `sprite_top_offset` is relative to the window's top edge.
-fn is_head_area(cursor_y: i32, window_y: i32, sprite_top_offset: i32, sprite_height: u32) -> bool {
-    let sprite_top = window_y + sprite_top_offset;
-    let head_bottom = sprite_top + (sprite_height as f32 * 0.45) as i32;
-    cursor_y >= sprite_top && cursor_y < head_bottom
+fn sprite_layout(crop: assets::Rect, height_px: u32, bank: &BubbleBank) -> SpriteLayout {
+    let ratio = height_px as f32 / crop.height as f32;
+    let sprite_size = (
+        (crop.width as f32 * ratio).round().max(1.0) as u32,
+        height_px,
+    );
+    let width = sprite_size.0.max(bank.max_width);
+    let height = sprite_size.1 + bank.max_height + (height_px / 28).max(2);
+    SpriteLayout {
+        sprite_size,
+        window_size: (width, height),
+        sprite_offset: (
+            ((width - sprite_size.0) / 2) as i32,
+            (height - sprite_size.1) as i32,
+        ),
+    }
+}
+
+/// Use the native 144px cell at normal desktop density. Grow gently on tall
+/// displays and cap the footprint on small work areas, even under high DPI.
+fn automatic_height(work: system::WorkArea, dpi: u32) -> u32 {
+    let height = (work.bottom - work.top).max(1) as f32;
+    let width = (work.right - work.left).max(1) as f32;
+    let density = dpi.clamp(96, 384) as f32 / 96.0;
+    let logical = height / density;
+    let size = clips::CELL as f32 * density * (logical / 1040.0).sqrt().clamp(0.8, 1.35);
+    size.min(height * 0.18).min(width * 0.25).round().max(1.0) as u32
+}
+
+fn ui_scale(height_px: u32) -> f32 {
+    (height_px as f32 / clips::CELL as f32).clamp(0.85, 2.5)
 }
 
 fn particle_anchors_for(
@@ -2015,13 +1942,6 @@ fn particle_anchors_for(
     (cx, top + height * 0.20, top + height * 0.92)
 }
 
-fn effective_scale(config_scale: u32, current_dpi: u32, base_dpi: u32) -> u32 {
-    if base_dpi == 0 {
-        return config_scale.clamp(1, 10);
-    }
-    ((config_scale as f32 * current_dpi as f32 / base_dpi as f32).round() as u32).clamp(1, 10)
-}
-
 fn window_position(x: f32, y: f32, size: (u32, u32)) -> (i32, i32) {
     let wx = (x - size.0 as f32 * 0.5).round() as i32;
     let wy = (y - size.1 as f32).round() as i32;
@@ -2033,25 +1953,37 @@ fn left_button_down() -> bool {
     unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000 != 0 }
 }
 
-fn prank_tug_step(distance: f32, remaining: f32) -> f32 {
-    if distance <= 1.0 || remaining <= 0.0 {
-        0.0
-    } else {
-        distance.min(10.0).min(remaining)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn prank_tug_step_respects_the_budget() {
-        assert_eq!(prank_tug_step(100.0, 96.0), 10.0);
-        assert_eq!(prank_tug_step(100.0, 7.0), 7.0);
-        assert_eq!(prank_tug_step(5.0, 96.0), 5.0);
-        assert_eq!(prank_tug_step(0.5, 96.0), 0.0);
-        assert_eq!(prank_tug_step(100.0, 0.0), 0.0);
+    fn captions_fit_the_canvas_and_stay_above_every_pose() {
+        let bank = BubbleBank::render(1.0).unwrap();
+        let sheet = assets::load_pet().unwrap();
+        let layout = sprite_layout(sheet.crop, clips::CELL, &bank);
+        let (w, h) = layout.sprite_size;
+        let renderer = CpuRenderer::new(w, h, sheet).unwrap();
+        let top = layout.sprite_offset.1;
+        let widest = layout.window_size.0;
+        let image = &bank.images[0];
+        let anchor = |row| {
+            let (x, y) = renderer.bubble_origin(row, widest, top, image);
+            assert!(x >= 0 && y >= 0);
+            assert!(x + image.width as i32 <= widest as i32);
+            y + image.height as i32
+        };
+        assert!(anchor(clips::SLEEP_RIGHT.row) > anchor(clips::IDLE.row));
+        for clip in clips::ALL {
+            let y = anchor(clip.row);
+            assert!(y < top + h as i32);
+            for bubble in &bank.images {
+                let (ox, oy) = renderer.bubble_origin(clip.row, widest, top, bubble);
+                assert!(ox >= 0 && oy >= 0);
+                assert_eq!(oy + bubble.height as i32, y);
+                assert!(ox + bubble.width as i32 <= widest as i32);
+            }
+        }
     }
 
     #[test]
@@ -2079,52 +2011,53 @@ mod tests {
     }
 
     #[test]
+    fn hiding_ends_play_and_clears_pending_speech() {
+        let mut app = App {
+            play_until: Some(Instant::now() + PLAY_DURATION),
+            active_bubble: Some(0),
+            bubble_until: Some(Instant::now()),
+            bubble_hold_until: Some(Instant::now()),
+            ..App::default()
+        };
+        app.pause_interactions(Instant::now());
+        assert!(app.play_until.is_none());
+        assert!(app.active_bubble.is_none());
+        assert!(app.bubble_until.is_none());
+        assert!(app.bubble_hold_until.is_none());
+    }
+
+    #[test]
+    fn periodic_save_only_tracks_changes_in_physical_pixels() {
+        let mut app = App {
+            pet: Some(Pet::new(
+                system::WorkArea {
+                    left: -1920,
+                    top: 0,
+                    right: 0,
+                    bottom: 1040,
+                },
+                90.0,
+            )),
+            ..App::default()
+        };
+        let pet = app.pet.as_mut().unwrap();
+        pet.x = -300.2;
+        pet.y = 1040.0;
+        assert!(app.position_changed());
+        app.config.last_x = Some(-300);
+        app.config.last_y = Some(1040);
+        assert!(!app.position_changed());
+        app.pet.as_mut().unwrap().x -= 1.0;
+        assert!(app.position_changed());
+    }
+
+    #[test]
     fn hidden_pet_ticks_are_low_frequency() {
         let app = App {
             visible: false,
             ..App::default()
         };
         assert_eq!(app.tick_interval(), HIDDEN_TICK);
-    }
-
-    #[test]
-    fn head_area_covers_the_upper_part_of_the_sprite() {
-        let window_y = 100;
-        let sprite_top_offset = 50;
-        let sprite_height = 200;
-        let top = window_y + sprite_top_offset;
-        let head_bottom = top + 90;
-
-        assert!(!is_head_area(
-            top - 1,
-            window_y,
-            sprite_top_offset,
-            sprite_height
-        ));
-        assert!(is_head_area(
-            top,
-            window_y,
-            sprite_top_offset,
-            sprite_height
-        ));
-        assert!(is_head_area(
-            head_bottom - 1,
-            window_y,
-            sprite_top_offset,
-            sprite_height
-        ));
-        assert!(!is_head_area(
-            head_bottom,
-            window_y,
-            sprite_top_offset,
-            sprite_height
-        ));
-        assert!(!is_head_area(
-            top + sprite_height as i32,
-            window_y,
-            sprite_top_offset,
-            sprite_height
-        ));
     }
 
     #[test]
@@ -2141,15 +2074,6 @@ mod tests {
     }
 
     #[test]
-    fn ui_scale_tracks_physical_scale() {
-        assert_eq!(ui_scale(4), 1.0);
-        assert!(ui_scale(3) < 1.0);
-        assert!(ui_scale(5) > 1.0);
-        assert_eq!(ui_scale(1), 0.5);
-        assert_eq!(ui_scale(20), 2.5);
-    }
-
-    #[test]
     fn particle_anchors_follow_sprite_size() {
         let (_, head, feet) = particle_anchors_for((100, 200), (10, 50), (80, 120));
         assert!(head > 50.0);
@@ -2158,10 +2082,20 @@ mod tests {
     }
 
     #[test]
-    fn effective_scale_respects_dpi_and_limits() {
-        assert_eq!(effective_scale(4, 168, 168), 4);
-        assert_eq!(effective_scale(4, 192, 96), 8);
-        assert_eq!(effective_scale(5, 480, 96), 10);
-        assert_eq!(effective_scale(4, 96, 0), 4);
+    fn automatic_sizing_uses_the_current_screen_only() {
+        let work = |width: i32, height: i32| system::WorkArea {
+            left: -width,
+            top: 0,
+            right: 0,
+            bottom: height,
+        };
+        let native = automatic_height(work(1920, 1040), 96);
+        assert_eq!(native, clips::CELL);
+        assert_eq!(automatic_height(work(3840, 2080), 192), native * 2);
+        assert_eq!(automatic_height(work(1920, 1040), 0), native);
+        assert!(automatic_height(work(2560, 1400), 96) > native);
+        assert!(automatic_height(work(1280, 720), 192) <= 130);
+        assert!(automatic_height(work(480, 900), 192) <= 120);
+        assert_eq!(ui_scale(native), 1.0);
     }
 }

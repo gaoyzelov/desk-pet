@@ -14,28 +14,34 @@ function New-DeskPetStage {
         [Parameter(Mandatory = $true)][string]$Version
     )
 
-    $exe = Join-Path $Root 'target/release/DeskPet.exe'
+    $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $Root 'target' }
+    $exe = Join-Path $target 'release/DeskPet.exe'
     if (-not (Test-Path $exe)) { throw "missing $exe" }
+    if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -ne $Version) {
+        throw "DeskPet.exe version does not match $Version"
+    }
 
+    if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "invalid package version" }
     $stage = Join-Path $Root "dist/DeskPet-v$Version-stage"
-    Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $stage | Out-Null
     New-Item -ItemType Directory -Force -Path (Join-Path $stage 'licenses') | Out-Null
     New-Item -ItemType Directory -Force -Path (Join-Path $stage 'assets') | Out-Null
     New-Item -ItemType Directory -Force -Path (Join-Path $stage 'docs') | Out-Null
 
+    Copy-Item (Join-Path $Root 'assets/tray.png') (Join-Path $stage 'assets/tray.png')
     Copy-Item $exe (Join-Path $stage 'DeskPet.exe')
     foreach ($doc in @('README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'SECURITY.md')) {
         Copy-Item (Join-Path $Root $doc) $stage
     }
     Copy-Item (Join-Path $Root 'assets/CREDITS.md') (Join-Path $stage 'assets/CREDITS.md')
     Copy-Item (Join-Path $Root 'docs/preview.png') (Join-Path $stage 'docs/preview.png')
+    Copy-Item (Join-Path $Root 'docs/motion.gif') (Join-Path $stage 'docs/motion.gif')
+    Copy-Item (Join-Path $Root 'docs/touch.gif') (Join-Path $stage 'docs/touch.gif')
+    Copy-Item (Join-Path $Root 'docs/bubbles.png') (Join-Path $stage 'docs/bubbles.png')
+    Copy-Item (Join-Path $Root 'docs/update-plan.md') (Join-Path $stage 'docs/update-plan.md')
 
     Copy-Item (Join-Path $Root 'assets/fonts/OFL-SmileySans.txt') (Join-Path $stage 'licenses/OFL-SmileySans.txt')
-    Copy-Item (Join-Path $Root 'assets/pets/gumbot/LICENSE.txt') (Join-Path $stage 'licenses/GumBot-CC0.txt')
-    Copy-Item (Join-Path $Root 'assets/pets/mimic/LICENSE.txt') (Join-Path $stage 'licenses/Mimic-CC0.txt')
-    Copy-Item (Join-Path $Root 'assets/pets/lasttick64/LICENSE.txt') (Join-Path $stage 'licenses/LastTick-LICENSE.txt')
-    Copy-Item (Join-Path $Root 'assets/pets/mintdango/LICENSE.txt') (Join-Path $stage 'licenses/MintDango-LICENSE.txt')
 
     return $stage
 }

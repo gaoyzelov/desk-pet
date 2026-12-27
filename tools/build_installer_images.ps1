@@ -5,18 +5,10 @@ $Root = Split-Path -Parent $PSScriptRoot
 $outDir = Join-Path $Root 'installer'
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
-$iconPath = Join-Path $Root 'target/icon-256.png'
-if (-not (Test-Path $iconPath)) {
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $iconPath) | Out-Null
-    $icoPath = Join-Path $Root 'assets/icon.ico'
-    $icon = [System.Drawing.Icon]::new($icoPath, 256, 256)
-    $iconBitmap = $icon.ToBitmap()
-    $iconBitmap.Save($iconPath, [System.Drawing.Imaging.ImageFormat]::Png)
-    $iconBitmap.Dispose()
-    $icon.Dispose()
-}
-
-$sourceIcon = [System.Drawing.Image]::FromFile($iconPath)
+$icoPath = Join-Path $Root 'assets/icon.ico'
+$icon = [System.Drawing.Icon]::new($icoPath, 256, 256)
+$sourceIcon = $icon.ToBitmap()
+$icon.Dispose()
 
 function New-Brush([string]$hex) {
     return [System.Drawing.SolidBrush]::new([System.Drawing.ColorTranslator]::FromHtml($hex))
@@ -76,7 +68,7 @@ function New-LargeImage {
     }
 
     Draw-Centered 'DeskPet' $titleFont $titleBrush 186
-    Draw-Centered 'a quirky desktop pet' $taglineFont $mutedBrush 228
+    Draw-Centered 'a red panda companion' $taglineFont $mutedBrush 228
     Draw-Centered 'github.com/gaoyzelov/desk-pet' $urlFont $mutedBrush 264
 
     $accentPen = [System.Drawing.Pen]::new(

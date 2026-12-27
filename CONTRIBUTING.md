@@ -18,18 +18,22 @@ Thanks for taking a look at desk-pet.
 
 - Keep `main.rs` as the entry point; library code belongs in `src/lib.rs` modules.
 - Prefer small, typed helpers over stringly-typed state.
-- Do not add network access, telemetry, or automatic updates without prior discussion.
+- Keep networking limited to the documented GitHub update flow. Discuss new endpoints, telemetry, and unattended installation before adding them.
 - New runtime `unwrap`/`expect`/panic paths need a justification and a test.
 
 ## Assets
 
-- Gum Bot and Mimic are CC0; keep their source/license files with derived sheets.
-- Last Tick is license-restricted. Do not add it to new distributions or remove its
-  takedown notice without the rights holder's permission.
+- Regenerate the atlas, executable icon and preview with `tools/prepare_assets.ps1`.
+- Keep the row order synchronized with `src/clips.rs` and document artwork provenance.
 - Do not submit assets of unknown origin.
 - Fonts must keep their license text and Reserved Font Name conditions.
 
 ## Releases
+
+The updater recognizes only a published stable tag matching the Cargo version.
+Stage both the setup and checksum in a draft before publishing. Do not replace
+the installer of an already published version. See [update checks](docs/update-plan.md).
+
 
 Version tags drive publishing: push a `vX.Y.Z` tag that matches the `version` in
 `Cargo.toml`, and `.github/workflows/release.yml` builds, packages and attaches

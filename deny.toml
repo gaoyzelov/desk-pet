@@ -21,6 +21,11 @@ allow = [
     "Zlib",
 ]
 
+# A data-only Mozilla CA bundle used by the GitHub HTTPS client.
+[[licenses.exceptions]]
+name = "webpki-roots"
+allow = ["CDLA-Permissive-2.0"]
+
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"

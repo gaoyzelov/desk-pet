@@ -1,4 +1,3 @@
-use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -10,20 +9,20 @@ use crate::assets::PetSheet;
 const CACHE_BYTE_LIMIT: usize = 32 * 1024 * 1024;
 
 type Frame = Rc<[u8]>;
-type FrameCache = RefCell<HashMap<(u32, u32), Frame>>;
+type FrameCache = HashMap<(u32, u32), Frame>;
 
 /// Software renderer: crop one cell from the sprite sheet, scale it, and
 /// premultiply it into BGRA for UpdateLayeredWindow.
 pub struct CpuRenderer {
-    sheet: Rc<PetSheet>,
+    sheet: PetSheet,
     width: u32,
     height: u32,
     cache: FrameCache,
-    cache_bytes: Cell<usize>,
+    cache_bytes: usize,
 }
 
 impl CpuRenderer {
-    pub fn new(width: u32, height: u32, sheet: Rc<PetSheet>) -> Result<Self> {
+    pub fn new(width: u32, height: u32, sheet: PetSheet) -> Result<Self> {
         if sheet.crop.width == 0 || sheet.crop.height == 0 {
             bail!("pet spritesheet has an empty crop");
         }
@@ -31,40 +30,51 @@ impl CpuRenderer {
             sheet,
             width,
             height,
-            cache: RefCell::new(HashMap::new()),
-            cache_bytes: Cell::new(0),
+            cache: HashMap::new(),
+            cache_bytes: 0,
         })
     }
 
-    pub fn render_frame(&self, column: u32, row: u32) -> Result<Rc<[u8]>> {
-        if column >= self.sheet.columns || row >= self.sheet.rows {
-            bail!(
-                "sprite frame {column},{row} outside {}x{} sheet",
-                self.sheet.columns,
-                self.sheet.rows
-            );
+    pub fn bubble_origin(
+        &self,
+        row: u32,
+        window_width: u32,
+        sprite_top: i32,
+        bubble: &crate::bubble::BubbleImage,
+    ) -> (i32, i32) {
+        // Use the topmost ear across the entire pose. Shorter poses like
+        // sleeping leave a lot of unused space above the head.
+        let top = self.sheet.top_inset.get(row as usize).copied().unwrap_or(0) * self.height
+            / self.sheet.crop.height;
+        let gap = (self.height / 28).max(2);
+        let x = (window_width.saturating_sub(bubble.width) / 2) as i32;
+        let y = sprite_top + top as i32 - gap as i32 - bubble.height as i32;
+        (x, y.max(0))
+    }
+
+    pub fn crop(&self) -> crate::assets::Rect {
+        self.sheet.crop
+    }
+
+    /// The atlas is immutable. Only cached frames depend on the display size.
+    pub fn resize(&mut self, width: u32, height: u32) {
+        if (width, height) != (self.width, self.height) {
+            self.width = width;
+            self.height = height;
+            self.cache.clear();
+            self.cache_bytes = 0;
         }
+    }
+
+    pub fn render_frame(&mut self, column: u32, row: u32) -> Result<Rc<[u8]>> {
         let key = (row, column);
-        {
-            let cache = self.cache.borrow();
-            if let Some(cached) = cache.get(&key) {
-                return Ok(Rc::clone(cached));
-            }
+        if let Some(cached) = self.cache.get(&key) {
+            return Ok(Rc::clone(cached));
         }
 
-        let sx = self.sheet.crop.x + column * self.sheet.cell_width;
-        let sy = self.sheet.crop.y + row * self.sheet.cell_height;
-        let cropped = image::imageops::crop_imm(
-            &self.sheet.rgba,
-            sx,
-            sy,
-            self.sheet.crop.width,
-            self.sheet.crop.height,
-        )
-        .to_image();
-
+        let cropped = self.sheet.frame(column, row)?;
         let scaled =
-            image::imageops::resize(&cropped, self.width, self.height, FilterType::Nearest);
+            image::imageops::resize(&cropped, self.width, self.height, FilterType::Triangle);
 
         let mut out = vec![0u8; (self.width * self.height * 4) as usize];
         for (source, target) in scaled.pixels().zip(out.as_chunks_mut::<4>().0) {
@@ -81,13 +91,12 @@ impl CpuRenderer {
         if frame_bytes > CACHE_BYTE_LIMIT {
             return Ok(frame);
         }
-        let mut cache = self.cache.borrow_mut();
-        if self.cache_bytes.get() + frame_bytes > CACHE_BYTE_LIMIT {
-            cache.clear();
-            self.cache_bytes.set(0);
+        if self.cache_bytes + frame_bytes > CACHE_BYTE_LIMIT {
+            self.cache.clear();
+            self.cache_bytes = 0;
         }
-        cache.insert(key, Rc::clone(&frame));
-        self.cache_bytes.set(self.cache_bytes.get() + frame_bytes);
+        self.cache.insert(key, Rc::clone(&frame));
+        self.cache_bytes += frame_bytes;
         Ok(frame)
     }
 }

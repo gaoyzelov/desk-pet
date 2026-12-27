@@ -7,10 +7,6 @@ pub struct SpriteEffect {
     /// Horizontal/vertical scale in percent; 100 is identity.
     pub squash_x: u8,
     pub squash_y: u8,
-    /// Maximum horizontal glitch offset in pixels; 0 is identity.
-    pub glitch: u8,
-    /// Changes the glitch pattern without changing its strength.
-    pub phase: u8,
 }
 
 impl Default for SpriteEffect {
@@ -19,15 +15,13 @@ impl Default for SpriteEffect {
             tint: None,
             squash_x: 100,
             squash_y: 100,
-            glitch: 0,
-            phase: 0,
         }
     }
 }
 
 impl SpriteEffect {
     pub fn is_identity(self) -> bool {
-        self.tint.is_none() && self.squash_x == 100 && self.squash_y == 100 && self.glitch == 0
+        self.tint.is_none() && self.squash_x == 100 && self.squash_y == 100
     }
 
     pub fn tinted(color: [u8; 3]) -> Self {
@@ -41,14 +35,6 @@ impl SpriteEffect {
         Self {
             squash_x: x,
             squash_y: y,
-            ..Self::default()
-        }
-    }
-
-    pub fn glitched(strength: u8, phase: u8) -> Self {
-        Self {
-            glitch: strength,
-            phase,
             ..Self::default()
         }
     }
@@ -81,31 +67,6 @@ pub fn apply_effect(source: &[u8], width: u32, height: u32, effect: SpriteEffect
             pixel[1] = (pixel[1] as u32 * tint[1] as u32 / 255) as u8;
             pixel[2] = (pixel[2] as u32 * tint[0] as u32 / 255) as u8;
         }
-    }
-
-    if effect.glitch > 0 {
-        let row_len = width as usize * 4;
-        let mut shifted = vec![0u8; out.len()];
-        for y in 0..height as usize {
-            let shift = match (y as u32 + effect.phase as u32) % 4 {
-                0 => effect.glitch as i32,
-                1 => -(effect.glitch as i32),
-                2 => effect.glitch as i32 / 2,
-                _ => 0,
-            };
-            let start = y * row_len;
-            let row = &out[start..start + row_len];
-            for x in 0..width as i32 {
-                let src_x = x - shift;
-                if src_x < 0 || src_x >= width as i32 {
-                    continue;
-                }
-                let src = (src_x as usize) * 4;
-                let dst = start + (x as usize) * 4;
-                shifted[dst..dst + 4].copy_from_slice(&row[src..src + 4]);
-            }
-        }
-        return shifted;
     }
 
     out
@@ -143,12 +104,5 @@ mod tests {
         assert_eq!(out.len(), source.len());
         assert!(out[..32].iter().all(|byte| *byte == 0));
         assert!(out[32..].iter().any(|byte| *byte != 0));
-    }
-
-    #[test]
-    fn glitch_keeps_buffer_size() {
-        let source = vec![200u8; 8 * 4 * 4];
-        let out = apply_effect(&source, 8, 4, SpriteEffect::glitched(2, 1));
-        assert_eq!(out.len(), source.len());
     }
 }

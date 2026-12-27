@@ -7,7 +7,6 @@ use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 
 use crate::logging;
-use crate::species::PetKind;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -21,9 +20,10 @@ pub struct Config {
     pub perch: bool,
     pub env_aware: bool,
     pub onboarded: bool,
-    pub scale: u32,
-    pub base_dpi: u32,
-    pub pet: PetKind,
+    pub check_updates_on_start: bool,
+    pub notified_version: Option<String>,
+    pub focus: bool,
+    pub auto_focus: bool,
     pub last_x: Option<i32>,
     pub last_y: Option<i32>,
 }
@@ -40,9 +40,10 @@ impl Default for Config {
             perch: true,
             env_aware: true,
             onboarded: false,
-            scale: 4,
-            base_dpi: 0,
-            pet: PetKind::default(),
+            check_updates_on_start: true,
+            notified_version: None,
+            focus: false,
+            auto_focus: false,
             last_x: None,
             last_y: None,
         }
@@ -112,10 +113,6 @@ impl Config {
 
     fn sanitize(&mut self) {
         self.volume = self.volume.min(2);
-        self.scale = self.scale.clamp(3, 5);
-        if self.base_dpi < 96 {
-            self.base_dpi = 0;
-        }
     }
 }
 
@@ -190,9 +187,10 @@ mod tests {
             perch: false,
             env_aware: false,
             onboarded: true,
-            scale: 5,
-            base_dpi: 168,
-            pet: PetKind::Mimic,
+            check_updates_on_start: false,
+            notified_version: Some("0.1.9".into()),
+            focus: true,
+            auto_focus: true,
             last_x: Some(100),
             last_y: Some(200),
         }
@@ -212,11 +210,36 @@ mod tests {
         assert!(!parsed.perch);
         assert!(!parsed.env_aware);
         assert!(parsed.onboarded);
-        assert_eq!(parsed.scale, 5);
-        assert_eq!(parsed.base_dpi, 168);
-        assert_eq!(parsed.pet, PetKind::Mimic);
+        assert!(!parsed.check_updates_on_start);
+        assert_eq!(parsed.notified_version.as_deref(), Some("0.1.9"));
+        assert!(parsed.focus);
+        assert!(parsed.auto_focus);
         assert_eq!(parsed.last_x, Some(100));
         assert_eq!(parsed.last_y, Some(200));
+    }
+
+    #[test]
+    fn upgrade_keeps_preferences_and_discards_retired_pet_options() {
+        let old = r#"
+            pet = "legacy"
+            scale = 1.5
+            base_dpi = 144
+            volume = 2
+            last_x = -640
+            last_y = 1080
+            sound = false
+        "#;
+        let config: Config = toml::from_str(old).unwrap();
+        assert_eq!(config.last_x, Some(-640));
+        assert_eq!(config.last_y, Some(1080));
+        assert_eq!(config.volume, 2);
+        assert!(!config.sound);
+        assert!(config.check_updates_on_start);
+        assert!(!config.focus && !config.auto_focus);
+        let saved = toml::to_string(&config).unwrap();
+        for key in ["pet", "scale", "base_dpi"] {
+            assert!(!saved.contains(&format!("{key} =")));
+        }
     }
 
     #[test]
@@ -231,22 +254,23 @@ mod tests {
         assert!(parsed.perch);
         assert!(parsed.env_aware);
         assert!(!parsed.onboarded);
-        assert_eq!(parsed.scale, 4);
-        assert_eq!(parsed.base_dpi, 0);
-        assert_eq!(parsed.pet, PetKind::MintDango);
+        assert!(parsed.check_updates_on_start);
+        assert_eq!(parsed.notified_version, None);
+        assert!(!parsed.focus);
+        assert!(!parsed.auto_focus);
         assert_eq!(parsed.last_x, None);
     }
 
     #[test]
-    fn old_progression_keys_are_ignored() {
+    fn obsolete_settings_are_ignored() {
         let parsed: Config = toml::from_str(
-            "quiet = true\n[affection]\ngum_bot = 42\n[stats]\npokes = 9\nachievements = [\"x\"]\n",
+            "quiet = true\nvolume = 2\nlast_x = -50\npet = \"legacy\"\n[affection]\npoints = 42\n[stats]\npokes = 9\nachievements = [\"x\"]\n",
         )
         .unwrap();
         assert!(parsed.quiet);
-        assert!(parsed.mischief);
-        assert!(parsed.perch);
-        assert!(parsed.env_aware);
+        assert_eq!(parsed.volume, 2);
+        assert_eq!(parsed.last_x, Some(-50));
+        assert!(!toml::to_string(&parsed).unwrap().contains("pet ="));
     }
 
     #[test]
@@ -265,7 +289,7 @@ mod tests {
 
         let parsed = Config::load_from(&path);
         assert!(parsed.quiet);
-        assert_eq!(parsed.scale, 5);
+        assert!(parsed.focus);
         assert!(!dir.join("config.toml.tmp").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -301,8 +325,9 @@ mod tests {
         let parsed = Config::load_from(&path);
 
         assert_eq!(parsed.volume, 2);
-        assert_eq!(parsed.scale, 5);
-        assert_eq!(parsed.base_dpi, 0);
+        let saved = toml::to_string(&parsed).unwrap();
+        assert!(!saved.contains("scale ="));
+        assert!(!saved.contains("base_dpi ="));
         assert_eq!(parsed.last_x, Some(42));
         let _ = std::fs::remove_dir_all(&dir);
     }
