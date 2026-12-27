@@ -184,6 +184,15 @@ impl Pet {
         matches!(&self.state, State::Chase | State::Pounce { .. })
     }
 
+    // Keep the paws planted while typing, without changing an ongoing
+    // interaction or waking a resting pet.
+    pub fn follow_beat(&mut self) {
+        if let State::Idle { next } = &mut self.state {
+            *next = next.max(0.6);
+            self.last_engaged = self.clock;
+        }
+    }
+
     pub fn is_idle(&self) -> bool {
         matches!(&self.state, State::Idle { .. })
     }
@@ -1160,6 +1169,35 @@ mod tests {
             right: 1920,
             bottom: 1040,
         }
+    }
+
+    #[test]
+    fn typing_keeps_idle_paws_available_without_interrupting_rest_or_dragging() {
+        let work = work_area();
+        let mut pet = Pet::new(work, 80.0);
+        let surface = Surface::desktop(work, 80.0);
+        for _ in 0..150 {
+            pet.follow_beat();
+            pet.update(0.05, work, surface, None, 0.0, false);
+            assert!(pet.is_idle());
+        }
+        pet.enter_sleep();
+        pet.follow_beat();
+        assert!(pet.is_sleeping());
+        pet.x = surface.min_x + 180.0;
+        pet.set_focused(true, surface);
+        assert!(pet.is_walking());
+        for _ in 0..150 {
+            pet.set_focused(true, surface);
+            pet.follow_beat();
+            pet.update(0.025, work, surface, None, 0.0, false);
+        }
+        assert_eq!(pet.x, surface.min_x);
+        assert!(pet.is_sleeping());
+        pet.set_focused(false, surface);
+        assert!(pet.on_pointer_down((pet.x, pet.y), true));
+        pet.follow_beat();
+        assert!(pet.is_dragging());
     }
 
     #[test]

@@ -13,9 +13,7 @@ pub struct TrayState {
     pub quiet: bool,
     pub always_on_top: bool,
     pub hide_on_fullscreen: bool,
-    pub mischief: bool,
-    pub perch: bool,
-    pub env_aware: bool,
+    pub interactive: bool,
     pub autostart: bool,
     pub check_updates_on_start: bool,
     pub status: &'static str,
@@ -33,9 +31,7 @@ pub enum TrayAction {
     ToggleQuiet,
     ToggleAlwaysOnTop,
     ToggleFullscreenHide,
-    ToggleMischief,
-    TogglePerch,
-    ToggleEnvAware,
+    ToggleInteractive,
     ToggleAutostart,
     CheckUpdate,
     ToggleStartupCheck,
@@ -74,9 +70,7 @@ struct MenuParts {
     quiet: CheckMenuItem,
     top: CheckMenuItem,
     fullscreen: CheckMenuItem,
-    mischief: CheckMenuItem,
-    perch: CheckMenuItem,
-    env: CheckMenuItem,
+    interactive: CheckMenuItem,
     check_update: MenuItem,
     startup_check: CheckMenuItem,
     more: Submenu,
@@ -102,9 +96,7 @@ impl MenuParts {
         self.quiet.set_checked(state.quiet);
         self.top.set_checked(state.always_on_top);
         self.fullscreen.set_checked(state.hide_on_fullscreen);
-        self.mischief.set_checked(state.mischief);
-        self.perch.set_checked(state.perch);
-        self.env.set_checked(state.env_aware);
+        self.interactive.set_checked(state.interactive);
         self.autostart.set_checked(state.autostart);
         self.startup_check.set_checked(state.check_updates_on_start);
     }
@@ -231,12 +223,8 @@ fn build_menu(state: TrayState, tray: bool) -> Result<(Menu, MenuParts)> {
     actions.push((top.id().clone(), TrayAction::ToggleAlwaysOnTop));
     let fullscreen = CheckMenuItem::new("全屏时隐藏", true, state.hide_on_fullscreen, None);
     actions.push((fullscreen.id().clone(), TrayAction::ToggleFullscreenHide));
-    let mischief = CheckMenuItem::new("允许捣蛋", true, state.mischief, None);
-    actions.push((mischief.id().clone(), TrayAction::ToggleMischief));
-    let perch = CheckMenuItem::new("允许爬窗口", true, state.perch, None);
-    actions.push((perch.id().clone(), TrayAction::TogglePerch));
-    let env = CheckMenuItem::new("环境感知", true, state.env_aware, None);
-    actions.push((env.id().clone(), TrayAction::ToggleEnvAware));
+    let interactive = CheckMenuItem::new("互动陪伴", true, state.interactive, None);
+    actions.push((interactive.id().clone(), TrayAction::ToggleInteractive));
     let autostart = CheckMenuItem::new("开机自启", true, state.autostart, None);
     actions.push((autostart.id().clone(), TrayAction::ToggleAutostart));
 
@@ -254,9 +242,9 @@ fn build_menu(state: TrayState, tray: bool) -> Result<(Menu, MenuParts)> {
 
     let behavior = Submenu::new("行为", true);
     behavior.append(&auto_focus).context("menu auto focus")?;
-    behavior.append(&mischief).context("menu mischief item")?;
-    behavior.append(&perch).context("menu perch item")?;
-    behavior.append(&env).context("menu env item")?;
+    behavior
+        .append(&interactive)
+        .context("menu interactive companion")?;
     let sound_group = Submenu::new("声音", true);
     sound_group.append(&sound).context("menu sound item")?;
     sound_group.append(&volume).context("menu volume item")?;
@@ -306,9 +294,7 @@ fn build_menu(state: TrayState, tray: bool) -> Result<(Menu, MenuParts)> {
             quiet,
             top,
             fullscreen,
-            mischief,
-            perch,
-            env,
+            interactive,
             autostart,
             check_update,
             startup_check,

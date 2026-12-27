@@ -18,6 +18,7 @@ mod render;
 mod single_instance;
 mod surface;
 mod tray;
+mod typing;
 mod update;
 
 use std::time::Instant;
@@ -92,5 +93,7 @@ struct App {
     auto_hidden: bool,
     last_fullscreen_check: Instant,
     pending_tick: bool,
+    typing: typing::Rhythm,
+    keyboard_listening: bool,
     updates: update::Updates,
 }

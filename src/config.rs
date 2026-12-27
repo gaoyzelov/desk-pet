@@ -16,9 +16,7 @@ pub struct Config {
     pub volume: u8,
     pub always_on_top: bool,
     pub hide_on_fullscreen: bool,
-    pub mischief: bool,
-    pub perch: bool,
-    pub env_aware: bool,
+    pub interactive: bool,
     pub onboarded: bool,
     pub check_updates_on_start: bool,
     pub notified_version: Option<String>,
@@ -36,9 +34,7 @@ impl Default for Config {
             volume: 1,
             always_on_top: true,
             hide_on_fullscreen: false,
-            mischief: true,
-            perch: true,
-            env_aware: true,
+            interactive: true,
             onboarded: false,
             check_updates_on_start: true,
             notified_version: None,
@@ -183,9 +179,7 @@ mod tests {
             volume: 2,
             always_on_top: false,
             hide_on_fullscreen: false,
-            mischief: false,
-            perch: false,
-            env_aware: false,
+            interactive: false,
             onboarded: true,
             check_updates_on_start: false,
             notified_version: Some("0.1.9".into()),
@@ -206,9 +200,7 @@ mod tests {
         assert_eq!(parsed.volume, 2);
         assert!(!parsed.always_on_top);
         assert!(!parsed.hide_on_fullscreen);
-        assert!(!parsed.mischief);
-        assert!(!parsed.perch);
-        assert!(!parsed.env_aware);
+        assert!(!parsed.interactive);
         assert!(parsed.onboarded);
         assert!(!parsed.check_updates_on_start);
         assert_eq!(parsed.notified_version.as_deref(), Some("0.1.9"));
@@ -250,15 +242,42 @@ mod tests {
         assert_eq!(parsed.volume, 1);
         assert!(parsed.always_on_top);
         assert!(!parsed.hide_on_fullscreen);
-        assert!(parsed.mischief);
-        assert!(parsed.perch);
-        assert!(parsed.env_aware);
+        assert!(parsed.interactive);
         assert!(!parsed.onboarded);
         assert!(parsed.check_updates_on_start);
         assert_eq!(parsed.notified_version, None);
         assert!(!parsed.focus);
         assert!(!parsed.auto_focus);
         assert_eq!(parsed.last_x, None);
+    }
+
+    #[test]
+    fn old_behavior_switches_migrate_to_one_default_and_remember_disabling() {
+        let dir = test_dir("interactive-migration");
+        let path = dir.join("config.toml");
+        let old = "mischief = false\nperch = false\nenv_aware = false\nkeyboard_interaction = false\nauto_focus = true\nsound = false\n";
+        std::fs::write(&path, old).unwrap();
+
+        let mut config = Config::load_from(&path);
+        assert!(config.interactive);
+        assert!(config.auto_focus);
+        assert!(!config.sound);
+        config.interactive = false;
+        config.try_save(&path).unwrap();
+
+        let saved = std::fs::read_to_string(&path).unwrap();
+        for retired in ["mischief", "perch", "env_aware", "keyboard_interaction"] {
+            assert!(!saved.contains(&format!("{retired} =")));
+        }
+        let reloaded = Config::load_from(&path);
+        assert!(!reloaded.interactive);
+        assert!(reloaded.auto_focus);
+        assert!(!reloaded.sound);
+
+        // A saved companion choice takes precedence when old keys coexist.
+        let mixed: Config = toml::from_str(&format!("{old}interactive = false\n")).unwrap();
+        assert!(!mixed.interactive);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

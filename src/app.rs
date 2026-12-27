@@ -23,8 +23,8 @@ use crate::{PerchState, assets, logging, single_instance};
 use tray_icon::menu::{MenuEvent, MenuId};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
-use winit::event::{ElementState, MouseButton, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, DeviceEvents, EventLoop};
 use winit::platform::windows::WindowAttributesExtWindows;
 use winit::window::{Window, WindowId, WindowLevel};
 
@@ -157,6 +157,8 @@ impl Default for App {
             auto_hidden: false,
             last_fullscreen_check: Instant::now(),
             pending_tick: false,
+            typing: Default::default(),
+            keyboard_listening: false,
             updates: Default::default(),
         }
     }
@@ -201,6 +203,13 @@ impl ApplicationHandler<AppEvent> for App {
         }
     }
 
+    fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
+        // Pass only the edge, never a key, scan code, device ID or text.
+        if let DeviceEvent::Key(press) = event {
+            self.keyboard_edge(press.state);
+        }
+    }
+
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: AppEvent) {
         match event {
             AppEvent::Menu(event) => self.handle_menu(event_loop, event.id()),
@@ -208,7 +217,10 @@ impl ApplicationHandler<AppEvent> for App {
                 self.updates.handle(result);
                 self.sync_update_menu(event_loop);
             }
-            AppEvent::Recall => self.recall_pet(),
+            AppEvent::Recall => {
+                self.recall_pet();
+                self.sync_keyboard(event_loop);
+            }
         }
     }
 
@@ -225,6 +237,7 @@ impl ApplicationHandler<AppEvent> for App {
             let dt = (now - self.last_tick).as_secs_f32().clamp(0.001, 0.5);
             self.last_tick = now;
             self.tick(dt);
+            self.sync_keyboard(event_loop);
             event_loop.set_control_flow(ControlFlow::WaitUntil(
                 Instant::now() + self.tick_interval(),
             ));
@@ -233,7 +246,10 @@ impl ApplicationHandler<AppEvent> for App {
         }
     }
 
-    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+    fn exiting(&mut self, event_loop: &ActiveEventLoop) {
+        if self.keyboard_listening {
+            event_loop.listen_device_events(DeviceEvents::Never);
+        }
         if self.pet.is_some() {
             self.save_state();
         }
@@ -241,7 +257,37 @@ impl ApplicationHandler<AppEvent> for App {
 }
 
 impl App {
+    fn keyboard_edge(&mut self, edge: ElementState) {
+        if self.keyboard_listening && self.keyboard_active() && edge == ElementState::Pressed {
+            self.typing.tap(Instant::now());
+            self.pending_tick = true;
+        }
+    }
+
+    fn keyboard_active(&self) -> bool {
+        self.config.interactive && self.visible && !self.auto_hidden && self.pet.is_some()
+    }
+
+    fn sync_keyboard(&mut self, event_loop: &ActiveEventLoop) {
+        let enabled = self.keyboard_active();
+        if self.keyboard_listening == enabled {
+            return;
+        }
+        event_loop.listen_device_events(if enabled {
+            DeviceEvents::Always
+        } else {
+            DeviceEvents::Never
+        });
+        self.keyboard_listening = enabled;
+        self.typing = Default::default();
+        self.last_render = None;
+        self.pending_tick = true;
+    }
+
     fn start(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
+        // winit defaults to foreground device events. Opt out before the
+        // window is shown, including when loading a pre-interaction config.
+        event_loop.listen_device_events(DeviceEvents::Never);
         let config = Config::load();
         let sheet = assets::load_pet()?;
 
@@ -345,7 +391,7 @@ impl App {
         self.last_position = Some(position);
         self.last_active_bubble = None;
         self.focus.set_manual(config.focus);
-        self.environment.set_enabled(config.env_aware);
+        self.environment.set_enabled(config.interactive);
         self.config = config;
         self.visible = true;
         self.autostart = autostart::is_enabled();
@@ -368,6 +414,7 @@ impl App {
 
         self.last_save = Instant::now();
         self.maybe_check_fullscreen();
+        self.sync_keyboard(event_loop);
         logging::info(&format!(
             "started at height {sprite_height}px, dpi {current_dpi}, position ({:.0}, {:.0})",
             start_position.0, start_position.1
@@ -505,6 +552,9 @@ impl App {
         self.maybe_adjust_display();
         self.particles.update(dt);
         let now = Instant::now();
+        if self.typing.finish_if_due(now) {
+            self.last_render = None;
+        }
         let system_idle = system::system_idle();
         if self.focus.observe(
             self.config.auto_focus,
@@ -545,6 +595,9 @@ impl App {
                 })
                 .unwrap_or_else(|| Surface::desktop(work, half_width));
             pet.set_focused(focused && !playing, surface);
+            if self.typing.active() {
+                pet.follow_beat();
+            }
             pet.update(
                 dt,
                 work,
@@ -584,14 +637,14 @@ impl App {
                 tray.set_state(self.tray_state());
             }
         }
-        if !focused {
+        if !focused && !self.typing.active() {
             if bubble_request.is_none() {
                 self.maybe_start_prank(now, system_idle);
             }
             self.maybe_start_perch(now, system_idle);
         }
 
-        let env_ready = self.config.env_aware
+        let env_ready = self.config.interactive
             && !quiet
             && !self.prank_active()
             && !self.onboarding_pending
@@ -682,6 +735,7 @@ impl App {
         let particles_active = !self.particles.is_empty();
         let particles_changed = particles_active || self.last_particles_active;
         let frame_changed = self.last_render != Some((row, frame))
+            || self.typing.active()
             || self.last_effect != effect
             || bubble_changed
             || particles_changed;
@@ -735,7 +789,7 @@ impl App {
         if !self.visible || self.auto_hidden {
             return HIDDEN_TICK;
         }
-        if self.play_active() {
+        if self.typing.active() || self.play_active() {
             return TICK;
         }
         if let Some(pet) = self.pet.as_ref()
@@ -786,11 +840,13 @@ impl App {
                 return false;
             }
         };
-        let transformed = if effect.is_identity() {
-            None
-        } else {
-            Some(apply_effect(&sprite, sprite_size.0, sprite_size.1, effect))
-        };
+        let motion = self.typing.motion(row, self.focus.active());
+        let mut transformed =
+            motion.map(|motion| motion.apply(&sprite, sprite_size, renderer.crop()));
+        if !effect.is_identity() {
+            let base = transformed.as_deref().unwrap_or(&sprite);
+            transformed = Some(apply_effect(base, sprite_size.0, sprite_size.1, effect));
+        }
         let sprite: &[u8] = transformed.as_deref().unwrap_or(&sprite);
         if let Err(err) = compose_frame(
             &mut self.canvas,
@@ -825,9 +881,7 @@ impl App {
             quiet: self.config.quiet,
             always_on_top: self.config.always_on_top,
             hide_on_fullscreen: self.config.hide_on_fullscreen,
-            mischief: self.config.mischief,
-            perch: self.config.perch,
-            env_aware: self.config.env_aware,
+            interactive: self.config.interactive,
             autostart: self.autostart,
             check_updates_on_start: self.config.check_updates_on_start,
             status: self.pet_status(),
@@ -1031,23 +1085,15 @@ impl App {
                     self.maybe_check_fullscreen();
                 }
             }
-            TrayAction::ToggleMischief => {
-                self.config.mischief = !self.config.mischief;
-                if !self.config.mischief {
+            TrayAction::ToggleInteractive => {
+                self.config.interactive = !self.config.interactive;
+                self.environment.set_enabled(self.config.interactive);
+                if !self.config.interactive {
                     self.cancel_prank();
+                    if self.perch.is_some() {
+                        self.detach_perch(Instant::now());
+                    }
                 }
-                self.config.save();
-            }
-            TrayAction::TogglePerch => {
-                self.config.perch = !self.config.perch;
-                if !self.config.perch && self.perch.is_some() {
-                    self.detach_perch(Instant::now());
-                }
-                self.config.save();
-            }
-            TrayAction::ToggleEnvAware => {
-                self.config.env_aware = !self.config.env_aware;
-                self.environment.set_enabled(self.config.env_aware);
                 self.config.save();
             }
             TrayAction::ToggleAutostart => {
@@ -1097,6 +1143,7 @@ impl App {
             tray.set_state(state);
         }
         self.last_tray_status = Some(state.status);
+        self.sync_keyboard(event_loop);
         self.pending_tick = true;
     }
 
@@ -1389,7 +1436,7 @@ impl App {
     }
 
     fn maybe_start_prank(&mut self, now: Instant, system_idle: Duration) {
-        if !self.config.mischief
+        if !self.config.interactive
             || now < self.prank_next_at
             || self.play_active_at(now)
             || self.active_bubble.is_some()
@@ -1453,7 +1500,7 @@ impl App {
 
     fn maybe_start_perch(&mut self, now: Instant, system_idle: Duration) {
         let half_width = self.window_size.0 as f32 * 0.5;
-        if !self.config.perch
+        if !self.config.interactive
             || self.perch.is_some()
             || self.prank_active()
             || self.play_active()
@@ -1514,7 +1561,7 @@ impl App {
         let Some(perch) = self.perch else {
             return;
         };
-        if !self.config.perch {
+        if !self.config.interactive {
             self.detach_perch(now);
             return;
         }
@@ -1956,6 +2003,42 @@ fn left_button_down() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rhythm_follows_companion_setting_and_visibility_and_ignores_release() {
+        let work = system::WorkArea {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1040,
+        };
+        let mut app = App {
+            pet: Some(Pet::new(work, 80.0)),
+            visible: true,
+            ..App::default()
+        };
+        assert!(app.keyboard_active());
+        app.config.interactive = false;
+        assert!(!app.keyboard_active());
+        app.keyboard_edge(ElementState::Pressed);
+        assert!(!app.typing.active());
+        app.config.interactive = true;
+        assert!(app.keyboard_active());
+        app.keyboard_listening = true;
+        app.keyboard_edge(ElementState::Released);
+        assert!(!app.typing.active());
+        app.visible = false;
+        app.keyboard_edge(ElementState::Pressed);
+        assert!(!app.typing.active());
+        app.visible = true;
+        app.auto_hidden = true;
+        app.keyboard_edge(ElementState::Pressed);
+        assert!(!app.typing.active());
+        app.auto_hidden = false;
+        app.keyboard_edge(ElementState::Pressed);
+        assert!(app.typing.active() && app.pending_tick);
+        assert_eq!(app.tick_interval(), TICK);
+    }
 
     #[test]
     fn captions_fit_the_canvas_and_stay_above_every_pose() {
